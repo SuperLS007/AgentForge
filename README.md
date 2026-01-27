@@ -131,18 +131,21 @@ AgentForge/
 │   ├── cli.py                   # CLI 入口
 │   ├── core/                    # 核心模块
 │   │   ├── agent.py             # 智能体类
-│   │   └── ...
+│   │   └── __init__.py
 │   ├── database/                # 数据库模块
 │   │   ├── models.py            # 数据模型
 │   │   └── database.py          # 数据库操作
 │   ├── mcp_servers/             # MCP 服务器
 │   │   ├── docker_tools.py      # Docker 工具
-│   │   └── database_tools.py    # 数据库工具
+│   │   ├── database_tools.py    # 数据库工具
+│   │   └── __init__.py
 │   ├── utils/                   # 工具模块
-│   │   └── logger.py            # 日志系统
-│   ├── workflow/                # 工作流引擎
-│   │   └── engine.py            # 五阶段工作流
-│   └── skills/                  # Agent Skills
+│   │   ├── logger.py            # 日志系统
+│   │   └── __init__.py
+│   └── workflow/                # 工作流引擎
+│       ├── engine.py            # 五阶段工作流
+│       ├── prompts.py
+│       └── __init__.py
 ├── .claude/skills/              # Skills 定义
 │   ├── intent_analysis/
 │   ├── resource_check/
@@ -153,7 +156,9 @@ AgentForge/
 │   ├── databases/               # SQLite 数据库
 │   ├── logs/                    # 工作流日志
 │   └── output/                  # 构建输出
-├── .env                         # 环境配置
+├── .env.example                 # 环境配置
+├── .mcp.json                    # 项目级MCP配置文件
+├── CLAUDE.md                    # 项目级Claude记忆文件
 ├── requirements.txt             # Python 依赖
 └── README.md                    # 本文件
 ```
@@ -170,41 +175,13 @@ AgentForge/
 | Chroma | 向量数据库 | `chromadb/chroma:latest` |
 | Kafka | 消息队列 | `confluentinc/cp-kafka:latest` |
 | RabbitMQ | 消息队列 | `rabbitmq:management` |
+|...more...|...more...|...more...|
 
 ## 支持的智能体框架
 
 - **LangChain**：成熟的 LLM 应用开发框架
 - **OpenHands**：AI 软件工程师框架
-
-## 开发
-
-### 运行测试
-
-```bash
-# 激活虚拟环境
-conda activate autoworkflow
-
-# 运行测试脚本
-python test_final.py
-```
-
-### 添加新的 MCP 工具
-
-在 `agentforge/mcp_servers/` 中创建新工具：
-
-```python
-from claude_agent_sdk import tool, create_sdk_mcp_server
-
-@tool("tool_name", "工具描述", {"param": type})
-async def my_tool(args):
-    return {"content": [{"type": "text", "text": "结果"}]}
-
-# 添加到服务器
-server = create_sdk_mcp_server(
-    name="my-server",
-    tools=[my_tool]
-)
-```
+- to-be-added
 
 ## 许可证
 
@@ -212,4 +189,4 @@ MIT License
 
 ## 贡献
 
-欢迎提交 Issue 和 Pull Request！
+To be defined
