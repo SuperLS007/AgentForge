@@ -11,7 +11,7 @@
 - **五阶段工作流**：意图分析 → 资源检查 → 资源构建 → 验证 → 保存
 - **循环学习**：成功的配置自动保存到数据库，后续优先使用
 - **多框架支持**：LangChain、OpenHands
-- **完整日志**：记录所有阶段的 LLM 输入输出
+- **美化 CLI**：基于 Rich 的交互式命令行界面
 - **MCP 集成**：使用 Model Context Protocol 扩展能力
 
 ## 快速开始
@@ -49,37 +49,52 @@ ANTHROPIC_API_KEY=your_api_key_here
 
 # 模型配置
 AGENTFORGE_MODEL=glm-4.7
-
-# 生成的智能体 API 配置（可选）
-API_BASE=https://openrouter.ai/api/v1
-API_KEY=your_openrouter_api_key
-MODEL_NAME=meta-llama/llama-3.1-70b-instruct
 ```
 
 ### 使用
 
+启动交互式 CLI：
+
 ```bash
-# 创建一个 Redis 智能体
-agentforge create -p "创建一个 Redis 智能体，能存储和获取键值数据"
-
-# 创建一个 PostgreSQL 智能体（手动验证模式）
-agentforge create -p "创建一个 PostgreSQL 智能体，能管理用户数据" --validation-mode manual
-
-# 列出所有资源
-agentforge list
-
-# 查看工作流日志
-agentforge logs
-
-# 显示工作流详情
-agentforge show <workflow-id>
-
-# 清除资源库
-agentforge purge --type sources -y
-
-# 查看状态
-agentforge status
+python -m agentforge.cli
 ```
+
+#### 主菜单功能
+
+| 命令 | 说明 |
+|------|------|
+| `create` / `1` | 创建新的智能体 |
+| `list` / `2` | 查看资源数据库 |
+| `purge` / `3` | 清除资源库 |
+| `exit` / `0` | 退出程序 |
+
+#### Create - 创建智能体
+
+选择 `create` 后，输入自然语言描述您的需求：
+
+```
+请输入需求描述: 创建一个 Redis 智能体，能存储和获取键值数据
+```
+
+然后选择验证模式：
+- `auto` - 自动验证（推荐）
+- `manual` - 手动验证
+
+#### List - 查看资源库
+
+显示所有已保存的资源：
+- 📦 信源（Sources）
+- 🤖 智能体（Agents）
+- 🔧 管理工具（Admin Tools）
+- 🛠️ 智能体工具（Agent Tools）
+
+#### Purge - 清除资源库
+
+多级菜单系统，支持：
+1. 选择资源类型
+2. 查看该类型下的所有资源
+3. 选择具体资源删除或全部删除
+4. 每级菜单都可以返回上一级
 
 ## 架构
 
@@ -128,7 +143,7 @@ agentforge status
 AgentForge/
 ├── agentforge/
 │   ├── __init__.py              # 配置管理
-│   ├── cli.py                   # CLI 入口
+│   ├── cli.py                   # 交互式 CLI 入口
 │   ├── core/                    # 核心模块
 │   │   ├── agent.py             # 智能体类
 │   │   └── __init__.py
@@ -157,8 +172,6 @@ AgentForge/
 │   ├── logs/                    # 工作流日志
 │   └── output/                  # 构建输出
 ├── .env.example                 # 环境配置
-├── .mcp.json                    # 项目级MCP配置文件
-├── CLAUDE.md                    # 项目级Claude记忆文件
 ├── requirements.txt             # Python 依赖
 └── README.md                    # 本文件
 ```
@@ -175,18 +188,12 @@ AgentForge/
 | Chroma | 向量数据库 | `chromadb/chroma:latest` |
 | Kafka | 消息队列 | `confluentinc/cp-kafka:latest` |
 | RabbitMQ | 消息队列 | `rabbitmq:management` |
-|...more...|...more...|...more...|
 
 ## 支持的智能体框架
 
 - **LangChain**：成熟的 LLM 应用开发框架
 - **OpenHands**：AI 软件工程师框架
-- to-be-added
 
 ## 许可证
 
 MIT License
-
-## 贡献
-
-To be defined

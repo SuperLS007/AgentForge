@@ -18,6 +18,9 @@ python-dotenv>=1.0.0
 # CLI 框架
 click>=8.1.0
 
+# CLI 美化
+rich>=13.7.0
+
 # ============================
 # Database Dependencies
 # ============================

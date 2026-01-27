@@ -1,334 +1,676 @@
 """
 AgentForge CLI
-命令行入口
+美化的交互式命令行界面
 """
 
 import asyncio
 import sys
 from pathlib import Path
-from typing import Optional
+from typing import Optional, List, Tuple
 
-import click
+from rich.console import Console
+from rich.panel import Panel
+from rich.table import Table
+from rich.prompt import Prompt, Confirm
+from rich.text import Text
+from rich import box
+from rich.layout import Layout
+from rich.align import Align
 
 from agentforge import Config
 from agentforge.workflow.engine import WorkflowEngine
 from agentforge.database.database import DatabaseFactory
-from agentforge.utils.logger import LogQuery
+from agentforge.database.models import Source, Agent, AdminTool, AgentTool
 
 
-@click.group()
-@click.version_option(version="0.1.0", prog_name="agentforge")
-@click.option('--verbose', '-v', is_flag=True, help='启用详细输出')
-def cli(verbose: bool):
-    """AgentForge - 智能体自动化部署框架
-
-    通过自然语言输入自动创建和部署 AI 智能体
-    """
-    if verbose:
-        import logging
-        logging.getLogger("agentforge").setLevel(logging.DEBUG)
+console = Console()
 
 
-@cli.command()
-@click.option('--prompt', '-p', required=True, help='自然语言描述的智能体需求')
-@click.option('--validation-mode', type=click.Choice(['auto', 'manual']), default='auto',
-              help='验证模式：auto 自动验证，manual 手动验证')
-@click.option('--output-dir', '-o', type=click.Path(), help='输出目录')
-def create(prompt: str, validation_mode: str, output_dir: Optional[str]):
-    """创建一个新的智能体
+# ============================
+# 装饰面板和标题
+# ============================
 
-    示例:
-        agentforge create -p "创建一个 Redis 智能体，能存储和获取键值数据"
-        agentforge create -p "做一个 PostgreSQL 智能体，能管理用户数据" --validation-mode manual
-    """
-    click.echo(f"\n{'='*60}")
-    click.echo(f"  AgentForge - 智能体自动化部署")
-    click.echo(f"{'='*60}\n")
-    click.echo(f"需求: {prompt}\n")
-    click.echo(f"验证模式: {validation_mode}\n")
-    click.echo(f"{'='*60}\n")
+def show_banner():
+    """显示程序横幅"""
+    banner = Text()
+    banner.append("    ██████╗ ███████╗████████╗██████╗  ██████╗ ███████╗\n", style="bold cyan")
+    banner.append("   ██╔════╝ ██╔════╝╚══██╔══╝██╔══██╗██╔═══██╗██╔════╝\n", style="bold cyan")
+    banner.append("   ██║  ███╗█████╗     ██║   ██████╔╝██║   ██║███████╗\n", style="bold cyan")
+    banner.append("   ██║   ██║██╔══╝     ██║   ██╔═══╝ ██║   ██║╚════██║\n", style="bold cyan")
+    banner.append("   ╚██████╔╝███████╗   ██║   ██║     ╚██████╔╝███████║\n", style="bold cyan")
+    banner.append("    ╚═════╝ ╚══════╝   ╚═╝   ╚═╝      ╚═════╝ ╚══════╝\n", style="bold cyan")
+    banner.append("\n           智能体自动化部署框架 v", style="white")
+    banner.append(f"{__version__}\n", style="bold green")
+
+    panel = Panel(
+        Align.center(banner),
+        border_style="cyan",
+        box=box.DOUBLE,
+        padding=(0, 2)
+    )
+    console.print(panel)
+
+
+def show_header(title: str):
+    """显示功能标题"""
+    header = Text(title, style="bold yellow")
+    console.print(Panel(header, border_style="yellow", box=box.ROUNDED))
+
+
+def show_success(message: str):
+    """显示成功消息"""
+    console.print(f"[bold green]✓[/bold green] {message}")
+
+
+def show_error(message: str):
+    """显示错误消息"""
+    console.print(f"[bold red]✗[/bold red] {message}")
+
+
+def show_info(message: str):
+    """显示信息消息"""
+    console.print(f"[bold cyan]ℹ[/bold cyan] {message}")
+
+
+def show_warning(message: str):
+    """显示警告消息"""
+    console.print(f"[bold yellow]⚠[/bold yellow] {message}")
+
+
+# ============================
+# 主菜单
+# ============================
+
+def main_menu():
+    """主菜单"""
+    menu_options = [
+        ("1", "[green]create[/green]", "创建新的智能体"),
+        ("2", "[blue]list[/blue]", "查看资源数据库"),
+        ("3", "[red]purge[/red]", "清除资源库"),
+        ("0", "[dim]exit[/dim]", "退出程序"),
+    ]
+
+    while True:
+        console.clear()
+        show_banner()
+
+        table = Table(show_header=False, box=box.ROUNDED, border_style="cyan")
+        table.add_column("选项", style="bold cyan", width=8)
+        table.add_column("命令", style="bold white", width=15)
+        table.add_column("说明", style="dim white")
+
+        for key, cmd, desc in menu_options:
+            table.add_row(key, cmd, desc)
+
+        console.print(table)
+        console.print()
+
+        choice = Prompt.ask(
+            "[bold yellow]请选择操作[/bold yellow]",
+            choices=["0", "1", "2", "3", "create", "list", "purge", "exit"],
+            default="exit"
+        ).lower()
+
+        if choice in ["0", "exit"]:
+            console.print("\n[bold cyan]再见！[/bold cyan]\n")
+            sys.exit(0)
+        elif choice in ["1", "create"]:
+            create_menu()
+        elif choice in ["2", "list"]:
+            list_menu()
+        elif choice in ["3", "purge"]:
+            purge_menu()
+
+
+# ============================
+# Create 菜单
+# ============================
+
+def create_menu():
+    """创建智能体菜单"""
+    console.clear()
+    show_banner()
+    show_header("创建智能体")
+
+    console.print("\n[dim]请用自然语言描述您想要创建的智能体需求...[/dim]\n")
 
     try:
         Config.validate()
     except ValueError as e:
-        click.secho(f"配置错误: {e}", fg="red")
-        click.echo("\n请检查 .env 文件中的环境变量配置。")
-        sys.exit(1)
+        show_error(f"配置错误: {e}")
+        console.print("\n[yellow]请检查 .env 文件中的环境变量配置。[/yellow]")
+        Prompt.ask("\n[bold cyan]按 Enter 返回主菜单[/bold cyan]")
+        return
+
+    prompt = Prompt.ask("[bold green]请输入需求描述[/bold green]", console=console)
+
+    if not prompt.strip():
+        show_warning("输入不能为空")
+        Prompt.ask("\n[bold cyan]按 Enter 返回[/bold cyan]")
+        return
+
+    # 选择验证模式
+    console.print("\n[bold cyan]验证模式：[/bold cyan]")
+    console.print("  [green]1. auto[/green]    - 自动验证（推荐）")
+    console.print("  [yellow]2. manual[/yellow] - 手动验证")
+
+    validation_choice = Prompt.ask(
+        "\n[bold yellow]请选择验证模式[/bold yellow]",
+        choices=["1", "2", "auto", "manual"],
+        default="auto"
+    ).lower()
+
+    validation_mode = "auto" if validation_choice in ["1", "auto"] else "manual"
 
     # 运行工作流
-    engine = WorkflowEngine(validation_mode=validation_mode)
-    context = asyncio.run(engine.run(prompt))
+    console.print("\n[bold cyan]正在创建智能体...[/bold cyan]\n")
+
+    with console.status("[bold yellow]正在处理中...[/bold yellow]") as status:
+        engine = WorkflowEngine(validation_mode=validation_mode)
+        context = asyncio.run(engine.run(prompt))
 
     # 显示结果
-    click.echo(f"\n{'='*60}")
-    click.echo(f"  执行结果")
-    click.echo(f"{'='*60}\n")
+    console.clear()
+    show_banner()
+    show_header("执行结果")
 
     if context.error_message:
-        click.secho(f"状态: 失败", fg="red")
-        click.echo(f"错误: {context.error_message}\n")
+        show_error("创建失败")
+        console.print(f"\n[red]错误: {context.error_message}[/red]\n")
     elif "intent_analysis" in context.stages_completed:
-        click.secho(f"状态: 成功", fg="green")
-        click.echo(f"工作流 ID: {context.workflow_id}")
-        click.echo(f"完成的阶段: {', '.join(context.stages_completed)}\n")
+        show_success("创建成功")
+        console.print(f"\n[bold]工作流 ID:[/bold] {context.workflow_id}")
+        console.print(f"[bold]完成的阶段:[/bold] {', '.join(context.stages_completed)}\n")
 
         # 显示输出目录
         if context.resource_build:
             import json
             build_data = json.loads(context.resource_build) if isinstance(context.resource_build, str) else context.resource_build
             if "output_dir" in build_data:
-                click.echo(f"输出目录: {build_data['output_dir']}")
+                console.print(f"[bold]输出目录:[/bold] {build_data['output_dir']}")
     else:
-        click.secho(f"状态: 已拒绝", fg="yellow")
+        show_warning("已拒绝")
         if context.intent_analysis:
             import json
             intent_data = json.loads(context.intent_analysis) if isinstance(context.intent_analysis, str) else context.intent_analysis
             if intent_data.get("rejection_reason"):
-                click.echo(f"原因: {intent_data['rejection_reason']}")
+                console.print(f"\n[yellow]原因: {intent_data['rejection_reason']}[/yellow]")
 
-    click.echo(f"\n日志文件: {Config.LOGS_DIR / (context.workflow_id + '.log')}")
-    click.echo(f"{'='*60}\n")
+    console.print(f"\n[dim]日志文件: {Config.LOGS_DIR / (context.workflow_id + '.log')}[/dim]\n")
+
+    Prompt.ask("[bold cyan]按 Enter 返回主菜单[/bold cyan]")
 
 
-@cli.command()
-def list():
-    """列出所有资源
+# ============================
+# List 菜单
+# ============================
 
-    示例:
-        agentforge list
-    """
-    click.echo(f"\n{'='*60}")
-    click.echo(f"  AgentForge 资源库")
-    click.echo(f"{'='*60}\n")
+def list_menu():
+    """列出资源菜单"""
+    console.clear()
+    show_banner()
+    show_header("资源数据库")
 
-    # 列出信源
-    click.secho("信源 (Sources)", fg="blue", bold=True)
+    # 创建表格
+    table = Table(box=box.ROUNDED, border_style="cyan")
+    table.add_column("类型", style="bold cyan", width=15)
+    table.add_column("名称", style="bold green")
+    table.add_column("详细信息", style="dim white")
+    table.add_column("成功次数", style="yellow", justify="right")
+
+    # 信源
     source_db = DatabaseFactory.get_source_database()
     sources = source_db.list_all()
 
     if sources:
         for s in sources:
-            click.echo(f"  • {s.name} ({s.type.value})")
-            click.echo(f"    镜像: {s.config.docker_image}")
-            click.echo(f"    成功次数: {s.success_count}")
-            click.echo(f"    标签: {', '.join(s.tags)}")
+            detail = f"[dim]{s.type.value} | {s.config.docker_image}[/dim]"
+            table.add_row("📦 信源", s.name, detail, str(s.success_count))
     else:
-        click.echo("  (空)")
+        table.add_row("📦 信源", "[dim](空)[/dim]", "", "")
 
-    click.echo()
-
-    # 列出智能体
-    click.secho("智能体 (Agents)", fg="blue", bold=True)
+    # 智能体
     agent_db = DatabaseFactory.get_agent_database()
     agents = agent_db.list_all()
 
     if agents:
         for a in agents:
-            click.echo(f"  • {a.name} ({a.framework.value})")
-            click.echo(f"    镜像: {a.config.docker_image}")
-            click.echo(f"    成功次数: {a.success_count}")
-            click.echo(f"    状态: {a.status.value}")
+            detail = f"[dim]{a.framework.value} | {a.status.value}[/dim]"
+            table.add_row("🤖 智能体", a.name, detail, str(a.success_count))
     else:
-        click.echo("  (空)")
+        table.add_row("🤖 智能体", "[dim](空)[/dim]", "", "")
 
-    click.echo()
-
-    # 列出管理工具
-    click.secho("管理工具 (Admin Tools)", fg="blue", bold=True)
+    # 管理工具
     admin_tool_db = DatabaseFactory.get_admin_tool_database()
-    tools = admin_tool_db.list_all()
+    admin_tools = admin_tool_db.list_all()
 
-    if tools:
-        for t in tools:
-            click.echo(f"  • {t.name} ({t.type.value})")
-            if t.access_url:
-                click.echo(f"    访问地址: {t.access_url}")
-            click.echo(f"    成功次数: {t.success_count}")
+    if admin_tools:
+        for t in admin_tools:
+            detail = f"[dim]{t.type.value}[/dim]"
+            table.add_row("🔧 管理工具", t.name, detail, str(t.success_count))
     else:
-        click.echo("  (空)")
+        table.add_row("🔧 管理工具", "[dim](空)[/dim]", "", "")
 
-    click.echo()
-
-    # 列出智能体工具
-    click.secho("智能体工具 (Agent Tools)", fg="blue", bold=True)
+    # 智能体工具
     agent_tool_db = DatabaseFactory.get_agent_tool_database()
-    tools = agent_tool_db.list_all()
+    agent_tools = agent_tool_db.list_all()
 
-    if tools:
-        for t in tools:
-            click.echo(f"  • {t.name} ({t.tool_type})")
-            if t.source_code_path:
-                click.echo(f"    源码路径: {t.source_code_path}")
-            click.echo(f"    成功次数: {t.success_count}")
+    if agent_tools:
+        for t in agent_tools:
+            detail = f"[dim]{t.tool_type}[/dim]"
+            table.add_row("🛠️ 智能体工具", t.name, detail, str(t.success_count))
     else:
-        click.echo("  (空)")
+        table.add_row("🛠️ 智能体工具", "[dim](空)[/dim]", "", "")
 
-    click.echo(f"{'='*60}\n")
+    console.print(table)
+    console.print()
 
+    # 统计信息
+    total = len(sources) + len(agents) + len(admin_tools) + len(agent_tools)
+    console.print(f"[bold]总计:[/bold] {total} 条资源记录")
+    console.print(f"  [dim]• 信源: {len(sources)}[/dim]")
+    console.print(f"  [dim]• 智能体: {len(agents)}[/dim]")
+    console.print(f"  [dim]• 管理工具: {len(admin_tools)}[/dim]")
+    console.print(f"  [dim]• 智能体工具: {len(agent_tools)}[/dim]")
+    console.print()
 
-@cli.command()
-@click.option('--type', 'resource_type',
-              type=click.Choice(['all', 'sources', 'agents', 'admin_tools', 'agent_tools']),
-              default='all', help='要清除的资源类型')
-@click.option('--yes', '-y', is_flag=True, help='跳过确认')
-def purge(resource_type: str, yes: bool):
-    """清除资源库中的所有配置
-
-    示例:
-        agentforge purge --type sources
-        agentforge purge --all -y
-    """
-    if not yes:
-        click.confirm(f'确定要清除 {resource_type} 类型的所有资源吗？', abort=True)
-
-    click.echo(f"\n正在清除 {resource_type} 资源...\n")
-
-    db_factory = DatabaseFactory()
-
-    if resource_type == "all":
-        counts = db_factory.purge_all()
-        click.echo(f"已清除:")
-        click.echo(f"  • 信源: {counts['sources']} 条")
-        click.echo(f"  • 智能体: {counts['agents']} 条")
-        click.echo(f"  • 管理工具: {counts['admin_tools']} 条")
-        click.echo(f"  • 智能体工具: {counts['agent_tools']} 条")
-    elif resource_type == "sources":
-        count = db_factory.get_source_database().purge()
-        click.echo(f"已清除 {count} 条信源记录")
-    elif resource_type == "agents":
-        count = db_factory.get_agent_database().purge()
-        click.echo(f"已清除 {count} 条智能体记录")
-    elif resource_type == "admin_tools":
-        count = db_factory.get_admin_tool_database().purge()
-        click.echo(f"已清除 {count} 条管理工具记录")
-    elif resource_type == "agent_tools":
-        count = db_factory.get_agent_tool_database().purge()
-        click.echo(f"已清除 {count} 条智能体工具记录")
-
-    click.echo()
+    Prompt.ask("[bold cyan]按 Enter 返回主菜单[/bold cyan]")
 
 
-@cli.command()
-@click.option('--limit', '-n', default=10, help='显示最近的工作流数量')
-def logs(limit: int):
-    """查看工作流日志
+# ============================
+# Purge 菜单
+# ============================
 
-    示例:
-        agentforge logs
-        agentforge logs -n 5
-        agentforge logs --workflow-id <id>
-    """
-    workflows = LogQuery.list_workflows()[:limit]
+def purge_menu():
+    """清除资源菜单（多级菜单）"""
+    while True:
+        console.clear()
+        show_banner()
+        show_header("清除资源库")
 
-    click.echo(f"\n{'='*60}")
-    click.echo(f"  最近的工作流 (最多 {limit} 条)")
-    click.echo(f"{'='*60}\n")
+        # 显示各类型资源数量
+        source_db = DatabaseFactory.get_source_database()
+        agent_db = DatabaseFactory.get_agent_database()
+        admin_tool_db = DatabaseFactory.get_admin_tool_database()
+        agent_tool_db = DatabaseFactory.get_agent_tool_database()
 
-    if not workflows:
-        click.echo("(暂无工作流记录)\n")
-        return
+        source_count = len(source_db.list_all())
+        agent_count = len(agent_db.list_all())
+        admin_tool_count = len(admin_tool_db.list_all())
+        agent_tool_count = len(agent_tool_db.list_all())
 
-    for wf in workflows:
-        status_color = "green" if wf["status"] == "completed" else "yellow"
-        click.secho(f"• {wf['workflow_id']}", fg=status_color, nl=False)
-        click.echo(f" - {wf['timestamp']}")
+        console.print("\n[bold]当前资源统计：[/bold]\n")
+        console.print(f"  📦 信源: [cyan]{source_count}[/cyan] 条")
+        console.print(f"  🤖 智能体: [cyan]{agent_count}[/cyan] 条")
+        console.print(f"  🔧 管理工具: [cyan]{admin_tool_count}[/cyan] 条")
+        console.print(f"  🛠️ 智能体工具: [cyan]{agent_tool_count}[/cyan] 条")
+        console.print()
 
-    click.echo(f"\n使用 'agentforge show <workflow-id>' 查看详情\n")
-    click.echo(f"{'='*60}\n")
+        table = Table(show_header=False, box=box.ROUNDED, border_style="red")
+        table.add_column("选项", style="bold red", width=8)
+        table.add_column("操作", style="bold white")
+
+        table.add_row("1", "清除 📦 信源")
+        table.add_row("2", "清除 🤖 智能体")
+        table.add_row("3", "清除 🔧 管理工具")
+        table.add_row("4", "清除 🛠️ 智能体工具")
+        table.add_row("5", "清除 [bold red]全部[/bold red]")
+        table.add_row("0", "← 返回主菜单")
+
+        console.print(table)
+        console.print()
+
+        choice = Prompt.ask(
+            "[bold yellow]请选择要清除的资源类型[/bold yellow]",
+            choices=["0", "1", "2", "3", "4", "5"],
+            default="0"
+        )
+
+        if choice == "0":
+            return
+        elif choice == "1":
+            if source_count == 0:
+                show_warning("信源数据库为空，无需清除")
+                Prompt.ask("\n按 Enter 继续")
+            else:
+                purge_sources_menu(source_db)
+        elif choice == "2":
+            if agent_count == 0:
+                show_warning("智能体数据库为空，无需清除")
+                Prompt.ask("\n按 Enter 继续")
+            else:
+                purge_agents_menu(agent_db)
+        elif choice == "3":
+            if admin_tool_count == 0:
+                show_warning("管理工具数据库为空，无需清除")
+                Prompt.ask("\n按 Enter 继续")
+            else:
+                purge_admin_tools_menu(admin_tool_db)
+        elif choice == "4":
+            if agent_tool_count == 0:
+                show_warning("智能体工具数据库为空，无需清除")
+                Prompt.ask("\n按 Enter 继续")
+            else:
+                purge_agent_tools_menu(agent_tool_db)
+        elif choice == "5":
+            total_count = source_count + agent_count + admin_tool_count + agent_tool_count
+            if total_count == 0:
+                show_warning("所有数据库均为空，无需清除")
+                Prompt.ask("\n按 Enter 继续")
+            else:
+                purge_all_menu()
 
 
-@cli.command()
-@click.argument('workflow_id')
-def show(workflow_id: str):
-    """显示工作流详情
+def purge_sources_menu(source_db):
+    """清除信源子菜单"""
+    while True:
+        console.clear()
+        show_banner()
+        show_header("清除信源")
 
-    示例:
-        agentforge show wf_20240126_123456_abc123
-    """
-    summary = LogQuery.get_workflow_summary(workflow_id)
+        sources = source_db.list_all()
 
-    if not summary:
-        click.secho(f"工作流 {workflow_id} 不存在", fg="red")
-        return
+        if not sources:
+            show_warning("信源数据库为空")
+            Prompt.ask("\n按 Enter 返回")
+            return
 
-    click.echo(f"\n{'='*60}")
-    click.echo(f"  工作流详情: {workflow_id}")
-    click.echo(f"{'='*60}\n")
+        # 显示信源列表
+        table = Table(box=box.ROUNDED, border_style="cyan")
+        table.add_column("序号", style="bold cyan", width=6)
+        table.add_column("名称", style="bold green")
+        table.add_column("类型", style="yellow")
+        table.add_column("镜像", style="dim white")
+        table.add_column("成功次数", justify="right")
 
-    click.echo(f"状态: {summary['status']}")
-    click.echo(f"开始时间: {summary['started_at']}")
-    if summary.get('completed_at'):
-        click.echo(f"完成时间: {summary['completed_at']}")
-    click.echo(f"用户输入: {summary['user_input']}\n")
+        for i, s in enumerate(sources, 1):
+            table.add_row(str(i), s.name, s.type.value, s.config.docker_image, str(s.success_count))
 
-    click.secho("阶段:", bold=True)
-    for stage in summary['stages']:
-        status_color = "green" if stage['status'] == "success" else "red"
-        click.echo(f"  • {stage['name']}: ", nl=False)
-        click.secho(stage['status'], fg=status_color, nl=False)
-        click.echo(f" (LLM: {stage['llm_calls']}, 工具: {stage['tool_calls']})")
+        console.print(table)
+        console.print()
 
-    click.echo(f"\n日志文件: {Config.LOGS_DIR / workflow_id}.log")
-    click.echo(f"{'='*60}\n")
+        # 操作选项
+        console.print("[bold yellow]操作选项：[/bold yellow]")
+        console.print("  [red]1-n[/red]     - 删除指定序号的信源")
+        console.print("  [red]all[/red]     - 删除全部信源")
+        console.print("  [dim]0[/dim]       - 返回上一级")
+        console.print()
+
+        choice = Prompt.ask("[bold yellow]请选择[/bold yellow]", default="0").lower()
+
+        if choice == "0":
+            return
+        elif choice == "all":
+            if Confirm.ask(f"\n[bold red]确定要删除全部 {len(sources)} 条信源吗？[/bold red]", default=False):
+                count = source_db.purge()
+                show_success(f"已清除 {count} 条信源记录")
+                Prompt.ask("\n按 Enter 继续")
+                return
+        else:
+            try:
+                idx = int(choice) - 1
+                if 0 <= idx < len(sources):
+                    source = sources[idx]
+                    if Confirm.ask(f"\n[bold red]确定要删除信源 '{source.name}' 吗？[/bold red]", default=False):
+                        source_db.delete(source.id)
+                        show_success(f"已删除信源 '{source.name}'")
+                        Prompt.ask("\n按 Enter 继续")
+                        return
+                else:
+                    show_warning("序号超出范围")
+                    Prompt.ask("\n按 Enter 继续")
+            except ValueError:
+                show_warning("无效的输入")
+                Prompt.ask("\n按 Enter 继续")
 
 
-@cli.command()
-def status():
-    """显示 AgentForge 状态"""
-    click.echo(f"\n{'='*60}")
-    click.echo(f"  AgentForge 状态")
-    click.echo(f"{'='*60}\n")
+def purge_agents_menu(agent_db):
+    """清除智能体子菜单"""
+    while True:
+        console.clear()
+        show_banner()
+        show_header("清除智能体")
 
-    # 配置信息
-    click.secho("配置", bold=True)
-    click.echo(f"  API: {Config.ANTHROPIC_BASE_URL}")
-    click.echo(f"  模型: {Config.AGENTFORGE_MODEL}")
-    click.echo(f"  数据目录: {Config.DATA_DIR}")
-    click.echo()
+        agents = agent_db.list_all()
 
-    # 数据库统计
-    click.secho("资源库", bold=True)
+        if not agents:
+            show_warning("智能体数据库为空")
+            Prompt.ask("\n按 Enter 返回")
+            return
+
+        # 显示智能体列表
+        table = Table(box=box.ROUNDED, border_style="cyan")
+        table.add_column("序号", style="bold cyan", width=6)
+        table.add_column("名称", style="bold green")
+        table.add_column("框架", style="yellow")
+        table.add_column("状态", style="dim white")
+        table.add_column("成功次数", justify="right")
+
+        for i, a in enumerate(agents, 1):
+            table.add_row(str(i), a.name, a.framework.value, a.status.value, str(a.success_count))
+
+        console.print(table)
+        console.print()
+
+        # 操作选项
+        console.print("[bold yellow]操作选项：[/bold yellow]")
+        console.print("  [red]1-n[/red]     - 删除指定序号的智能体")
+        console.print("  [red]all[/red]     - 删除全部智能体")
+        console.print("  [dim]0[/dim]       - 返回上一级")
+        console.print()
+
+        choice = Prompt.ask("[bold yellow]请选择[/bold yellow]", default="0").lower()
+
+        if choice == "0":
+            return
+        elif choice == "all":
+            if Confirm.ask(f"\n[bold red]确定要删除全部 {len(agents)} 条智能体吗？[/bold red]", default=False):
+                count = agent_db.purge()
+                show_success(f"已清除 {count} 条智能体记录")
+                Prompt.ask("\n按 Enter 继续")
+                return
+        else:
+            try:
+                idx = int(choice) - 1
+                if 0 <= idx < len(agents):
+                    agent = agents[idx]
+                    if Confirm.ask(f"\n[bold red]确定要删除智能体 '{agent.name}' 吗？[/bold red]", default=False):
+                        agent_db.delete(agent.id)
+                        show_success(f"已删除智能体 '{agent.name}'")
+                        Prompt.ask("\n按 Enter 继续")
+                        return
+                else:
+                    show_warning("序号超出范围")
+                    Prompt.ask("\n按 Enter 继续")
+            except ValueError:
+                show_warning("无效的输入")
+                Prompt.ask("\n按 Enter 继续")
+
+
+def purge_admin_tools_menu(admin_tool_db):
+    """清除管理工具子菜单"""
+    while True:
+        console.clear()
+        show_banner()
+        show_header("清除管理工具")
+
+        tools = admin_tool_db.list_all()
+
+        if not tools:
+            show_warning("管理工具数据库为空")
+            Prompt.ask("\n按 Enter 返回")
+            return
+
+        # 显示管理工具列表
+        table = Table(box=box.ROUNDED, border_style="cyan")
+        table.add_column("序号", style="bold cyan", width=6)
+        table.add_column("名称", style="bold green")
+        table.add_column("类型", style="yellow")
+        table.add_column("访问地址", style="dim white")
+        table.add_column("成功次数", justify="right")
+
+        for i, t in enumerate(tools, 1):
+            access_url = t.access_url or "-"
+            table.add_row(str(i), t.name, t.type.value, access_url, str(t.success_count))
+
+        console.print(table)
+        console.print()
+
+        # 操作选项
+        console.print("[bold yellow]操作选项：[/bold yellow]")
+        console.print("  [red]1-n[/red]     - 删除指定序号的管理工具")
+        console.print("  [red]all[/red]     - 删除全部管理工具")
+        console.print("  [dim]0[/dim]       - 返回上一级")
+        console.print()
+
+        choice = Prompt.ask("[bold yellow]请选择[/bold yellow]", default="0").lower()
+
+        if choice == "0":
+            return
+        elif choice == "all":
+            if Confirm.ask(f"\n[bold red]确定要删除全部 {len(tools)} 条管理工具吗？[/bold red]", default=False):
+                count = admin_tool_db.purge()
+                show_success(f"已清除 {count} 条管理工具记录")
+                Prompt.ask("\n按 Enter 继续")
+                return
+        else:
+            try:
+                idx = int(choice) - 1
+                if 0 <= idx < len(tools):
+                    tool = tools[idx]
+                    if Confirm.ask(f"\n[bold red]确定要删除管理工具 '{tool.name}' 吗？[/bold red]", default=False):
+                        admin_tool_db.delete(tool.id)
+                        show_success(f"已删除管理工具 '{tool.name}'")
+                        Prompt.ask("\n按 Enter 继续")
+                        return
+                else:
+                    show_warning("序号超出范围")
+                    Prompt.ask("\n按 Enter 继续")
+            except ValueError:
+                show_warning("无效的输入")
+                Prompt.ask("\n按 Enter 继续")
+
+
+def purge_agent_tools_menu(agent_tool_db):
+    """清除智能体工具子菜单"""
+    while True:
+        console.clear()
+        show_banner()
+        show_header("清除智能体工具")
+
+        tools = agent_tool_db.list_all()
+
+        if not tools:
+            show_warning("智能体工具数据库为空")
+            Prompt.ask("\n按 Enter 返回")
+            return
+
+        # 显示智能体工具列表
+        table = Table(box=box.ROUNDED, border_style="cyan")
+        table.add_column("序号", style="bold cyan", width=6)
+        table.add_column("名称", style="bold green")
+        table.add_column("工具类型", style="yellow")
+        table.add_column("源码路径", style="dim white")
+        table.add_column("成功次数", justify="right")
+
+        for i, t in enumerate(tools, 1):
+            source_path = t.source_code_path or "-"
+            table.add_row(str(i), t.name, t.tool_type, source_path, str(t.success_count))
+
+        console.print(table)
+        console.print()
+
+        # 操作选项
+        console.print("[bold yellow]操作选项：[/bold yellow]")
+        console.print("  [red]1-n[/red]     - 删除指定序号的智能体工具")
+        console.print("  [red]all[/red]     - 删除全部智能体工具")
+        console.print("  [dim]0[/dim]       - 返回上一级")
+        console.print()
+
+        choice = Prompt.ask("[bold yellow]请选择[/bold yellow]", default="0").lower()
+
+        if choice == "0":
+            return
+        elif choice == "all":
+            if Confirm.ask(f"\n[bold red]确定要删除全部 {len(tools)} 条智能体工具吗？[/bold red]", default=False):
+                count = agent_tool_db.purge()
+                show_success(f"已清除 {count} 条智能体工具记录")
+                Prompt.ask("\n按 Enter 继续")
+                return
+        else:
+            try:
+                idx = int(choice) - 1
+                if 0 <= idx < len(tools):
+                    tool = tools[idx]
+                    if Confirm.ask(f"\n[bold red]确定要删除智能体工具 '{tool.name}' 吗？[/bold red]", default=False):
+                        agent_tool_db.delete(tool.id)
+                        show_success(f"已删除智能体工具 '{tool.name}'")
+                        Prompt.ask("\n按 Enter 继续")
+                        return
+                else:
+                    show_warning("序号超出范围")
+                    Prompt.ask("\n按 Enter 继续")
+            except ValueError:
+                show_warning("无效的输入")
+                Prompt.ask("\n按 Enter 继续")
+
+
+def purge_all_menu():
+    """清除全部资源"""
+    console.clear()
+    show_banner()
+    show_header("清除全部资源")
+
+    # 显示将要清除的统计
     source_db = DatabaseFactory.get_source_database()
     agent_db = DatabaseFactory.get_agent_database()
     admin_tool_db = DatabaseFactory.get_admin_tool_database()
     agent_tool_db = DatabaseFactory.get_agent_tool_database()
 
-    click.echo(f"  信源: {len(source_db.list_all())} 条")
-    click.echo(f"  智能体: {len(agent_db.list_all())} 条")
-    click.echo(f"  管理工具: {len(admin_tool_db.list_all())} 条")
-    click.echo(f"  智能体工具: {len(agent_tool_db.list_all())} 条")
-    click.echo()
+    source_count = len(source_db.list_all())
+    agent_count = len(agent_db.list_all())
+    admin_tool_count = len(admin_tool_db.list_all())
+    agent_tool_count = len(agent_tool_db.list_all())
 
-    # 最近工作流
-    click.secho("最近工作流", bold=True)
-    workflows = LogQuery.list_workflows()[:3]
-    if workflows:
-        for wf in workflows:
-            status_color = "green" if wf["status"] == "completed" else "yellow"
-            click.echo(f"  • ", nl=False)
-            click.secho(wf['workflow_id'][:20], fg=status_color, nl=False)
-            click.echo(f"... - {wf['timestamp']}")
+    console.print("\n[bold red]⚠ 警告：此操作将清除以下所有资源：[/bold red]\n")
+    console.print(f"  📦 信源: [cyan]{source_count}[/cyan] 条")
+    console.print(f"  🤖 智能体: [cyan]{agent_count}[/cyan] 条")
+    console.print(f"  🔧 管理工具: [cyan]{admin_tool_count}[/cyan] 条")
+    console.print(f"  🛠️ 智能体工具: [cyan]{agent_tool_count}[/cyan] 条")
+    console.print()
+
+    if Confirm.ask("[bold red]确定要清除全部资源吗？此操作不可撤销！[/bold red]", default=False):
+        counts = DatabaseFactory.purge_all()
+        console.print()
+        show_success("清除完成")
+        console.print(f"\n  已清除信源: [cyan]{counts['sources']}[/cyan] 条")
+        console.print(f"  已清除智能体: [cyan]{counts['agents']}[/cyan] 条")
+        console.print(f"  已清除管理工具: [cyan]{counts['admin_tools']}[/cyan] 条")
+        console.print(f"  已清除智能体工具: [cyan]{counts['agent_tools']}[/cyan] 条")
+        console.print()
     else:
-        click.echo("  (暂无记录)")
+        show_info("已取消操作")
 
-    click.echo()
-    click.echo(f"{'='*60}\n")
+    Prompt.ask("\n按 Enter 返回")
 
 
-@cli.command()
-@click.option('--port', '-p', default=8500, help='服务器端口')
-def serve(port: int):
-    """启动 AgentForge Web 服务器（待实现）"""
-    click.secho("Web 服务器功能尚未实现", fg="yellow")
-    click.echo("请使用 CLI 命令:")
-    click.echo("  agentforge create -p 'your prompt' - 创建智能体")
-    click.echo("  agentforge list - 列出资源")
-    click.echo("  agentforge logs - 查看日志")
+# ============================
+# 主入口
+# ============================
+
+__version__ = "0.1.0"
 
 
 def main():
     """主入口"""
-    cli()
+    try:
+        main_menu()
+    except KeyboardInterrupt:
+        console.print("\n\n[bold yellow]程序已中断[/bold yellow]\n")
+        sys.exit(0)
+    except Exception as e:
+        console.print(f"\n[bold red]发生错误: {e}[/bold red]\n")
+        sys.exit(1)
 
 
 if __name__ == '__main__':
