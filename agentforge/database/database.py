@@ -8,13 +8,13 @@ import json
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import List, Optional, Dict, Any, Tuple
+from typing import List, Optional, Dict, Any
 from contextlib import contextmanager
 
 from agentforge.database.models import (
-    Source, SourceType, AdminTool, AgentTool, Agent,
+    Source, SourceType, AdminTool, Agent,
     DockerConfig, SourceConfig, AgentConfig, CodeTemplate,
-    AgentFramework, AgentStatus, AdminToolType
+    AgentFramework, AgentStatus, AdminToolType, FixRecord
 )
 from agentforge import Config
 
@@ -77,6 +77,7 @@ class SourceDatabase(DatabaseManager):
                     config_json TEXT NOT NULL,
                     docker_config_json TEXT,
                     tags_json TEXT,
+                    fixes_applied_json TEXT,
                     success_count INTEGER DEFAULT 0,
                     created_at TEXT,
                     updated_at TEXT
@@ -92,14 +93,19 @@ class SourceDatabase(DatabaseManager):
         existing = self.find_by_name(source.name)
 
         if existing:
-            # 更新成功计数
+            # 更新成功计数和修复记录
             with get_db_connection(self.db_path) as conn:
+                # 合并修复记录
+                all_fixes = existing.fixes_applied + source.fixes_applied
+                fixes_json = self._serialize_list([f.to_dict() for f in all_fixes])
+
                 conn.execute("""
                     UPDATE sources
                     SET success_count = success_count + 1,
+                        fixes_applied_json = ?,
                         updated_at = ?
                     WHERE id = ?
-                """, (now, existing.id))
+                """, (fixes_json, now, existing.id))
                 conn.commit()
             return existing.id
 
@@ -126,12 +132,14 @@ class SourceDatabase(DatabaseManager):
                     "healthcheck": source.docker_config.healthcheck,
                 }
 
+            fixes_json = self._serialize_list([f.to_dict() for f in source.fixes_applied])
+
             conn.execute("""
                 INSERT INTO sources (
                     id, name, type, description, config_json,
-                    docker_config_json, tags_json, success_count,
-                    created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    docker_config_json, tags_json, fixes_applied_json,
+                    success_count, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 source.id,
                 source.name,
@@ -140,6 +148,7 @@ class SourceDatabase(DatabaseManager):
                 self._serialize_dict(config_dict),
                 self._serialize_dict(docker_config_dict) if docker_config_dict else None,
                 self._serialize_list(source.tags),
+                fixes_json,
                 source.success_count,
                 source.created_at.isoformat(),
                 now
@@ -237,6 +246,12 @@ class SourceDatabase(DatabaseManager):
                 healthcheck=docker_dict.get("healthcheck")
             )
 
+        # 解析修复记录
+        fixes_applied = []
+        if row["fixes_applied_json"]:
+            fixes_data = self._deserialize_list(row["fixes_applied_json"])
+            fixes_applied = [FixRecord.from_dict(f) for f in fixes_data]
+
         return Source(
             id=row["id"],
             name=row["name"],
@@ -245,6 +260,7 @@ class SourceDatabase(DatabaseManager):
             config=config,
             docker_config=docker_config,
             tags=self._deserialize_list(row["tags_json"]),
+            fixes_applied=fixes_applied,
             success_count=row["success_count"],
             created_at=datetime.fromisoformat(row["created_at"]),
             updated_at=datetime.fromisoformat(row["updated_at"])
@@ -269,7 +285,7 @@ class AgentDatabase(DatabaseManager):
                     docker_config_json TEXT,
                     code_template_json TEXT,
                     source_ids_json TEXT,
-                    tool_ids_json TEXT,
+                    fixes_applied_json TEXT,
                     status TEXT,
                     workflow_id TEXT,
                     success_count INTEGER DEFAULT 0,
@@ -287,14 +303,19 @@ class AgentDatabase(DatabaseManager):
         existing = self.find_by_name(agent.name)
 
         if existing:
-            # 更新成功计数
+            # 更新成功计数和修复记录
             with get_db_connection(self.db_path) as conn:
+                # 合并修复记录
+                all_fixes = existing.fixes_applied + agent.fixes_applied
+                fixes_json = self._serialize_list([f.to_dict() for f in all_fixes])
+
                 conn.execute("""
                     UPDATE agents
                     SET success_count = success_count + 1,
+                        fixes_applied_json = ?,
                         updated_at = ?
                     WHERE id = ?
-                """, (now, existing.id))
+                """, (fixes_json, now, existing.id))
                 conn.commit()
             return existing.id
 
@@ -322,11 +343,13 @@ class AgentDatabase(DatabaseManager):
                     "additional_files": agent.code_template.additional_files,
                 }
 
+            fixes_json = self._serialize_list([f.to_dict() for f in agent.fixes_applied])
+
             conn.execute("""
                 INSERT INTO agents (
                     id, name, framework, description, system_prompt, test_prompt,
                     config_json, docker_config_json, code_template_json,
-                    source_ids_json, tool_ids_json, status, workflow_id,
+                    source_ids_json, fixes_applied_json, status, workflow_id,
                     success_count, created_at, updated_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
@@ -340,7 +363,7 @@ class AgentDatabase(DatabaseManager):
                 self._serialize_dict(docker_config_dict) if docker_config_dict else None,
                 self._serialize_dict(code_template_dict) if code_template_dict else None,
                 self._serialize_list(agent.source_ids),
-                self._serialize_list(agent.tool_ids),
+                fixes_json,
                 agent.status.value,
                 agent.workflow_id,
                 agent.success_count,
@@ -442,6 +465,12 @@ class AgentDatabase(DatabaseManager):
                 additional_files=template_dict.get("additional_files", {}),
             )
 
+        # 解析修复记录
+        fixes_applied = []
+        if row["fixes_applied_json"]:
+            fixes_data = self._deserialize_list(row["fixes_applied_json"])
+            fixes_applied = [FixRecord.from_dict(f) for f in fixes_data]
+
         return Agent(
             id=row["id"],
             name=row["name"],
@@ -453,7 +482,7 @@ class AgentDatabase(DatabaseManager):
             docker_config=docker_config,
             code_template=code_template,
             source_ids=self._deserialize_list(row["source_ids_json"]),
-            tool_ids=self._deserialize_list(row["tool_ids_json"]),
+            fixes_applied=fixes_applied,
             status=AgentStatus(row["status"]),
             workflow_id=row["workflow_id"],
             success_count=row["success_count"],
@@ -598,135 +627,6 @@ class AdminToolDatabase(DatabaseManager):
         )
 
 
-class AgentToolDatabase(DatabaseManager):
-    """智能体工具数据库"""
-
-    def _init_db(self):
-        """初始化智能体工具数据库表"""
-        with get_db_connection(self.db_path) as conn:
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS agent_tools (
-                    id TEXT PRIMARY KEY,
-                    name TEXT NOT NULL UNIQUE,
-                    description TEXT,
-                    tool_type TEXT,
-                    source_id TEXT,
-                    config_json TEXT,
-                    source_code_path TEXT,
-                    success_count INTEGER DEFAULT 0,
-                    created_at TEXT,
-                    updated_at TEXT
-                )
-            """)
-            conn.commit()
-
-    def save(self, agent_tool: AgentTool) -> str:
-        """保存或更新智能体工具配置"""
-        now = datetime.now().isoformat()
-
-        existing = self.find_by_name(agent_tool.name)
-
-        if existing:
-            with get_db_connection(self.db_path) as conn:
-                conn.execute("""
-                    UPDATE agent_tools
-                    SET success_count = success_count + 1,
-                        updated_at = ?
-                    WHERE id = ?
-                """, (now, existing.id))
-                conn.commit()
-            return existing.id
-
-        with get_db_connection(self.db_path) as conn:
-            config_dict = {
-                "dependencies": agent_tool.config.dependencies,
-                "config_template": agent_tool.config.config_template,
-            }
-
-            conn.execute("""
-                INSERT INTO agent_tools (
-                    id, name, description, tool_type, source_id,
-                    config_json, source_code_path, success_count,
-                    created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                agent_tool.id,
-                agent_tool.name,
-                agent_tool.description,
-                agent_tool.tool_type,
-                agent_tool.source_id,
-                self._serialize_dict(config_dict),
-                agent_tool.source_code_path,
-                agent_tool.success_count,
-                agent_tool.created_at.isoformat(),
-                now
-            ))
-            conn.commit()
-
-        return agent_tool.id
-
-    def find_by_name(self, name: str) -> Optional[AgentTool]:
-        """根据名称查找智能体工具"""
-        with get_db_connection(self.db_path) as conn:
-            cursor = conn.execute(
-                "SELECT * FROM agent_tools WHERE name = ?",
-                (name,)
-            )
-            row = cursor.fetchone()
-
-            if not row:
-                return None
-
-            return self._row_to_agent_tool(row)
-
-    def list_all(self) -> List[AgentTool]:
-        """列出所有智能体工具"""
-        with get_db_connection(self.db_path) as conn:
-            cursor = conn.execute("SELECT * FROM agent_tools")
-            rows = cursor.fetchall()
-            return [self._row_to_agent_tool(row) for row in rows]
-
-    def delete(self, tool_id: str) -> bool:
-        """删除智能体工具"""
-        with get_db_connection(self.db_path) as conn:
-            cursor = conn.execute(
-                "DELETE FROM agent_tools WHERE id = ?",
-                (tool_id,)
-            )
-            conn.commit()
-            return cursor.rowcount > 0
-
-    def purge(self) -> int:
-        """清除所有智能体工具"""
-        with get_db_connection(self.db_path) as conn:
-            cursor = conn.execute("DELETE FROM agent_tools")
-            conn.commit()
-            return cursor.rowcount
-
-    def _row_to_agent_tool(self, row: sqlite3.Row) -> AgentTool:
-        """将数据库行转换为 AgentTool 对象"""
-        from agentforge.database.models import AgentToolConfig
-
-        config_dict = self._deserialize_dict(row["config_json"])
-        config = AgentToolConfig(
-            dependencies=config_dict.get("dependencies", []),
-            config_template=config_dict.get("config_template", {}),
-        )
-
-        return AgentTool(
-            id=row["id"],
-            name=row["name"],
-            description=row["description"],
-            tool_type=row["tool_type"],
-            source_id=row["source_id"],
-            config=config,
-            source_code_path=row["source_code_path"],
-            success_count=row["success_count"],
-            created_at=datetime.fromisoformat(row["created_at"]),
-            updated_at=datetime.fromisoformat(row["updated_at"])
-        )
-
-
 # ================================
 # 数据库工厂
 # ================================
@@ -753,17 +653,10 @@ class DatabaseFactory:
         return AdminToolDatabase(db_path)
 
     @staticmethod
-    def get_agent_tool_database() -> AgentToolDatabase:
-        """获取智能体工具数据库实例"""
-        db_path = Config.DATABASES_DIR / "agent_tools.db"
-        return AgentToolDatabase(db_path)
-
-    @staticmethod
     def purge_all() -> Dict[str, int]:
         """清除所有数据库"""
         return {
             "sources": DatabaseFactory.get_source_database().purge(),
             "agents": DatabaseFactory.get_agent_database().purge(),
             "admin_tools": DatabaseFactory.get_admin_tool_database().purge(),
-            "agent_tools": DatabaseFactory.get_agent_tool_database().purge(),
         }

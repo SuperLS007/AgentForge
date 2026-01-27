@@ -55,6 +55,47 @@ class AgentStatus(str, Enum):
 
 
 # ================================
+# 修复记录
+# ================================
+
+@dataclass
+class FixRecord:
+    """问题修复记录 - 记录验证阶段发现和修复的问题"""
+    issue: str                    # 问题描述
+    solution: str                 # 解决方案
+    file_path: Optional[str] = None    # 修改的文件路径
+    line_number: Optional[int] = None  # 修改的行号
+    original_code: Optional[str] = None  # 原始代码
+    fixed_code: Optional[str] = None     # 修复后的代码
+    timestamp: datetime = field(default_factory=datetime.now)
+
+    def to_dict(self) -> Dict[str, Any]:
+        """转换为字典"""
+        return {
+            "issue": self.issue,
+            "solution": self.solution,
+            "file_path": self.file_path,
+            "line_number": self.line_number,
+            "original_code": self.original_code,
+            "fixed_code": self.fixed_code,
+            "timestamp": self.timestamp.isoformat()
+        }
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "FixRecord":
+        """从字典创建"""
+        return cls(
+            issue=data["issue"],
+            solution=data["solution"],
+            file_path=data.get("file_path"),
+            line_number=data.get("line_number"),
+            original_code=data.get("original_code"),
+            fixed_code=data.get("fixed_code"),
+            timestamp=datetime.fromisoformat(data.get("timestamp", datetime.now().isoformat()))
+        )
+
+
+# ================================
 # 数据模型
 # ================================
 
@@ -91,6 +132,7 @@ class Source:
     config: SourceConfig
     docker_config: Optional[DockerConfig] = None
     tags: List[str] = field(default_factory=list)
+    fixes_applied: List[FixRecord] = field(default_factory=list)  # 验证阶段修复的问题
     success_count: int = 0
     created_at: datetime = field(default_factory=datetime.now)
     updated_at: datetime = field(default_factory=datetime.now)
@@ -107,28 +149,6 @@ class AdminTool:
     config: Dict[str, Any] = field(default_factory=dict)
     docker_config: Optional[DockerConfig] = None
     access_url: Optional[str] = None
-    success_count: int = 0
-    created_at: datetime = field(default_factory=datetime.now)
-    updated_at: datetime = field(default_factory=datetime.now)
-
-
-@dataclass
-class AgentToolConfig:
-    """智能体工具配置"""
-    dependencies: List[str] = field(default_factory=list)
-    config_template: Dict[str, Any] = field(default_factory=dict)
-
-
-@dataclass
-class AgentTool:
-    """智能体工具实体"""
-    id: str
-    name: str
-    description: str
-    tool_type: str
-    source_id: Optional[str] = None
-    config: AgentToolConfig = field(default_factory=AgentToolConfig)
-    source_code_path: Optional[str] = None
     success_count: int = 0
     created_at: datetime = field(default_factory=datetime.now)
     updated_at: datetime = field(default_factory=datetime.now)
@@ -163,7 +183,7 @@ class Agent:
     docker_config: Optional[DockerConfig] = None
     code_template: Optional[CodeTemplate] = None
     source_ids: List[str] = field(default_factory=list)
-    tool_ids: List[str] = field(default_factory=list)
+    fixes_applied: List[FixRecord] = field(default_factory=list)  # 验证阶段修复的问题
     status: AgentStatus = AgentStatus.CREATING
     workflow_id: Optional[str] = None
     success_count: int = 0
@@ -229,7 +249,6 @@ class ResourceCheckResult:
     sources: List[ResourceConfig] = field(default_factory=list)
     agent: Optional[Dict[str, Any]] = None
     admin_tools: List[Dict[str, Any]] = field(default_factory=list)
-    agent_tools: List[Dict[str, Any]] = field(default_factory=list)
     framework: str = "langchain"  # 智能体使用的框架
     search_results: List[str] = field(default_factory=list)  # 搜索结果列表
 
@@ -245,7 +264,6 @@ class BuildResult:
     sources_built: List[Dict[str, Any]] = field(default_factory=list)
     admin_tools_built: List[Dict[str, Any]] = field(default_factory=list)
     agent_built: Optional[Dict[str, Any]] = None
-    agent_tools_built: List[Dict[str, Any]] = field(default_factory=list)
     output_directory: Optional[str] = None
 
 
@@ -269,7 +287,7 @@ class ValidationResult:
     success: bool
     attempts: int = 0
     test_results: List[str] = field(default_factory=list)
-    issues_fixed: List[str] = field(default_factory=list)
+    fix_records: List[FixRecord] = field(default_factory=list)  # 修复记录
     container_logs: Optional[str] = None
     confidence: float = 0.0
     agent_test_input: Optional[str] = None  # 部署的智能体接收到的测试输入
@@ -283,7 +301,7 @@ class ValidationResult:
 @dataclass
 class SavedItem:
     """已保存项"""
-    type: str  # "source", "agent", "admin_tool", "agent_tool"
+    type: str  # "source", "agent", "admin_tool"
     id: str
     name: str
 

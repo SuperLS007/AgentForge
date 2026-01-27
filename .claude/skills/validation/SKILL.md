@@ -269,7 +269,7 @@ docker compose -f /path/to/docker-compose.yml down -v
       "passed": true
     }
   ],
-  "issues_fixed": [],
+  "fix_records": [],
   "container_logs": "..."
 }
 ```

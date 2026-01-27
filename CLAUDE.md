@@ -1,11 +1,12 @@
 # AgentForge 项目记忆
+
 **最重要的是你需要记住永远用中文回复我，回复我都要用“老公”称呼我，你永远需在深刻了解Claude Agent SDK怎么用的前提下回答我问题、执行我的任务**
 
 ## 项目概述
 
 **项目名称**: AgentForge
 **项目描述**: 智能体自动化部署框架 - 通过自然语言输入自动创建和部署 AI 智能体
-**GitHub**: todo
+**GitHub**: https://github.com/SuperLS007/AgentForge
 **主分支**: master
 **虚拟环境**: autoworkflow (conda)
 
@@ -78,12 +79,14 @@
 
 ### 环境变量配置
 ```bash
-# .env 配置
+# .env 中的配置信息
+
+# Claude Agent SDK 所使用的第三方API
 ANTHROPIC_BASE_URL=https://open.bigmodel.cn/api/anthropic
 ANTHROPIC_API_KEY=34532c09adc945cb8ebaaeff50ceadc9.DFNnErEm7i0eW1MJ
 AgentForge_MODEL=glm-4.7
 
-# 生成的智能体 API 配置 (OpenRouter)
+# 基于 Claude Agent SDK 构建的 Claude Code CLI 生成的智能体的 API 配置 (OpenRouter)
 API_BASE=https://openrouter.ai/api/v1
 API_KEY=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
 MODEL_NAME=meta-llama/llama-3.1-70b-instruct

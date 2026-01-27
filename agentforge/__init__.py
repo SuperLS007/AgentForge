@@ -80,8 +80,9 @@ class Config:
 # 导出核心类
 from agentforge.core.agent import AgentForgeAgent
 from agentforge.database.models import (
-    Source, AdminTool, AgentTool, Agent,
-    SourceType, AdminToolType, AgentFramework, AgentStatus
+    Source, AdminTool, Agent,
+    SourceType, AdminToolType, AgentFramework, AgentStatus,
+    FixRecord
 )
 from agentforge.mcp_servers import (
     create_docker_mcp_server,
@@ -93,12 +94,12 @@ __all__ = [
     "AgentForgeAgent",
     "Source",
     "AdminTool",
-    "AgentTool",
     "Agent",
     "SourceType",
     "AdminToolType",
     "AgentFramework",
     "AgentStatus",
+    "FixRecord",
     "create_docker_mcp_server",
     "create_database_mcp_server",
 ]

@@ -75,7 +75,7 @@ services:
       timeout: 3s
       retries: 3
 
-  # 管理工具（可选）
+  # 管理工具（必须）
   redis-insight:
     image: redis/redisinsight:latest
     ports:
@@ -110,7 +110,9 @@ networks:
     driver: bridge
 ```
 
-### 步骤 4：生成管理员工具配置
+### 步骤 4：生成管理员工具配置（必须）
+
+**【重要】管理工具是必须生成的，不能省略！**
 
 **常见信源的管理工具（仅作示例）**：
 

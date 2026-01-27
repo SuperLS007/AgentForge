@@ -341,7 +341,7 @@ class WorkflowEngine:
             return ValidationResult(success=False, attempts=0)
 
         max_retries = Config.MAX_VALIDATION_RETRIES
-        issues_fixed = []
+        fix_records = []
         test_results = []
         agent_test_input = None
         agent_test_output = None
@@ -364,7 +364,7 @@ class WorkflowEngine:
                 cwd=str(Path(compose_file).parent)
             )
 
-            previous_issues = "\n".join([f"- {issue}" for issue in issues_fixed])
+            previous_issues = "\n".join([f"- {fix.issue}" for fix in fix_records])
             previous_results = "\n".join([f"- {result}" for result in test_results])
 
             prompt = f"""请验证以下智能体部署：
@@ -494,7 +494,10 @@ curl -X POST http://localhost:8000/api/chat \\
                 self.logger.log_info(f"智能体测试输出: {agent_test_output[:500]}")
 
             if fixed_issues:
-                issues_fixed.extend(fixed_issues)
+                # 将字符串转换为 FixRecord 对象
+                from agentforge.database.models import FixRecord
+                for issue_str in fixed_issues:
+                    fix_records.append(FixRecord(issue=issue_str, solution=""))
                 self.logger.log_info(f"修复的问题: {fixed_issues}")
 
             # 检查curl测试是否成功（检查响应状态）
@@ -518,7 +521,7 @@ curl -X POST http://localhost:8000/api/chat \\
                 self.logger.log_warning(f"验证失败：已达到最大重试次数 {max_retries}")
                 # 创建总结
                 summary = self._create_validation_summary(
-                    attempt, issues_fixed, test_results,
+                    attempt, fix_records, test_results,
                     ValidationResult(success=False, attempts=attempt),
                     agent_test_input, agent_test_output
                 )
@@ -530,7 +533,7 @@ curl -X POST http://localhost:8000/api/chat \\
             success=validation_success,
             attempts=attempt,
             test_results=test_results,
-            issues_fixed=issues_fixed,
+            fix_records=fix_records,
             agent_test_input=agent_test_input,
             agent_test_output=agent_test_output,
             container_logs=parsed_logs
@@ -549,7 +552,7 @@ curl -X POST http://localhost:8000/api/chat \\
     def _create_validation_summary(
         self,
         attempts: int,
-        issues_fixed: list[str],
+        fix_records: list,
         test_results: list[str],
         last_result: ValidationResult,
         agent_test_input: Optional[str] = None,
@@ -564,9 +567,9 @@ curl -X POST http://localhost:8000/api/chat \\
 
 已尝试修复的问题:
 """
-        if issues_fixed:
-            for issue in issues_fixed:
-                summary += f"  - {issue}\n"
+        if fix_records:
+            for fix in fix_records:
+                summary += f"  - {fix.issue}\n"
         else:
             summary += "  (无)\n"
 

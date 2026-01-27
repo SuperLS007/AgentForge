@@ -12,9 +12,9 @@ from claude_agent_sdk import tool, create_sdk_mcp_server
 from agentforge.database.database import DatabaseFactory
 from agentforge.database.models import (
     Source, SourceType, AdminTool, AdminToolType,
-    AgentTool, Agent, AgentFramework, AgentStatus,
+    Agent, AgentFramework, AgentStatus,
     SourceConfig, DockerConfig, AgentConfig, CodeTemplate,
-    AgentToolConfig
+    FixRecord
 )
 from agentforge import Config
 
@@ -38,7 +38,8 @@ from agentforge import Config
         "healthcheck": {"type": "object"},
         "dockerfile_content": {"type": "string"},
         "compose_config": {"type": "object"},
-        "tags": {"type": "array", "items": {"type": "string"}}
+        "tags": {"type": "array", "items": {"type": "string"}},
+        "fixes_applied": {"type": "array", "items": {"type": "object"}, "description": "修复记录列表"}
     }
 )
 async def database_save_source(args: Dict[str, Any]) -> Dict[str, Any]:
@@ -67,6 +68,19 @@ async def database_save_source(args: Dict[str, Any]) -> Dict[str, Any]:
                 compose_config=args.get("compose_config")
             )
 
+        # 解析修复记录
+        fixes_applied = []
+        if "fixes_applied" in args and args["fixes_applied"]:
+            for fix_data in args["fixes_applied"]:
+                fixes_applied.append(FixRecord(
+                    issue=fix_data.get("issue", ""),
+                    solution=fix_data.get("solution", ""),
+                    file_path=fix_data.get("file_path"),
+                    line_number=fix_data.get("line_number"),
+                    original_code=fix_data.get("original_code"),
+                    fixed_code=fix_data.get("fixed_code")
+                ))
+
         source = Source(
             id=source_id,
             name=args["name"],
@@ -75,16 +89,20 @@ async def database_save_source(args: Dict[str, Any]) -> Dict[str, Any]:
             config=config,
             docker_config=docker_config,
             tags=args.get("tags", []),
+            fixes_applied=fixes_applied,
             success_count=existing.success_count if existing else 0
         )
 
         saved_id = db.save(source)
+
+        fix_info = f"\n修复记录: {len(fixes_applied)} 条" if fixes_applied else ""
 
         return {
             "content": [{
                 "type": "text",
                 "text": f"信源配置已保存: {args['name']} (ID: {saved_id})\n"
                        f"成功次数: {source.success_count + 1}"
+                       f"{fix_info}"
             }]
         }
     except Exception as e:
@@ -121,6 +139,7 @@ async def database_query_sources(args: Dict[str, Any]) -> Dict[str, Any]:
 
         result = []
         for source in sources:
+            fix_info = f", 修复: {len(source.fixes_applied)}" if source.fixes_applied else ""
             result.append({
                 "id": source.id,
                 "name": source.name,
@@ -130,6 +149,7 @@ async def database_query_sources(args: Dict[str, Any]) -> Dict[str, Any]:
                 "version": source.config.version,
                 "port": source.config.port,
                 "success_count": source.success_count,
+                "fixes_count": len(source.fixes_applied),
                 "tags": source.tags
             })
 
@@ -140,7 +160,8 @@ async def database_query_sources(args: Dict[str, Any]) -> Dict[str, Any]:
                        "\n".join([
                            f"- {s['name']} ({s['type']}): "
                            f"{s['docker_image']}, 成功次数: {s['success_count']}"
-                           for s in result
+                           f"{fix_info}"
+                           for s, fix_info in [(r, f", 修复: {r['fixes_count']}" if r['fixes_count'] > 0 else "") for r in result]
                        ])
             }]
         }
@@ -149,83 +170,6 @@ async def database_query_sources(args: Dict[str, Any]) -> Dict[str, Any]:
             "content": [{
                 "type": "text",
                 "text": f"查询失败: {str(e)}"
-            }],
-            "is_error": True
-        }
-
-
-@tool(
-    "database_list_sources",
-    "列出数据库所有记录",
-    {}
-)
-async def database_list_sources(args: Dict[str, Any]) -> Dict[str, Any]:
-    """列出所有信源"""
-    try:
-        db = DatabaseFactory.get_source_database()
-        sources = db.list_all()
-
-        result = []
-        for source in sources:
-            result.append({
-                "id": source.id,
-                "name": source.name,
-                "type": source.type.value,
-                "description": source.description,
-                "docker_image": source.config.docker_image,
-                "success_count": source.success_count
-            })
-
-        return {
-            "content": [{
-                "type": "text",
-                "text": f"数据库中共有 {len(result)} 个信源:\n" +
-                       "\n".join([
-                           f"- {s['name']} ({s['type']}): 成功次数 {s['success_count']}"
-                           for s in result
-                       ])
-            }]
-        }
-    except Exception as e:
-        return {
-            "content": [{
-                "type": "text",
-                "text": f"查询失败: {str(e)}"
-            }],
-            "is_error": True
-        }
-
-
-@tool(
-    "database_purge_sources",
-    "清除信源数据库所有记录",
-    {"confirm": {"type": "string", "description": "输入 'yes' 确认删除"}}
-)
-async def database_purge_sources(args: Dict[str, Any]) -> Dict[str, Any]:
-    """清除所有信源"""
-    if args.get("confirm") != "yes":
-        return {
-            "content": [{
-                "type": "text",
-                "text": "操作已取消：请设置 confirm='yes' 以确认删除"
-            }]
-        }
-
-    try:
-        db = DatabaseFactory.get_source_database()
-        count = db.purge()
-
-        return {
-            "content": [{
-                "type": "text",
-                "text": f"已清除 {count} 条信源记录"
-            }]
-        }
-    except Exception as e:
-        return {
-            "content": [{
-                "type": "text",
-                "text": f"清除失败: {str(e)}"
             }],
             "is_error": True
         }
@@ -251,7 +195,7 @@ async def database_purge_sources(args: Dict[str, Any]) -> Dict[str, Any]:
         "requirements": {"type": "string"},
         "dockerfile_content": {"type": "string"},
         "source_ids": {"type": "array", "items": {"type": "string"}},
-        "tool_ids": {"type": "array", "items": {"type": "string"}}
+        "fixes_applied": {"type": "array", "items": {"type": "object"}, "description": "修复记录列表"}
     }
 )
 async def database_save_agent(args: Dict[str, Any]) -> Dict[str, Any]:
@@ -283,6 +227,19 @@ async def database_save_agent(args: Dict[str, Any]) -> Dict[str, Any]:
                 additional_files={}
             )
 
+        # 解析修复记录
+        fixes_applied = []
+        if "fixes_applied" in args and args["fixes_applied"]:
+            for fix_data in args["fixes_applied"]:
+                fixes_applied.append(FixRecord(
+                    issue=fix_data.get("issue", ""),
+                    solution=fix_data.get("solution", ""),
+                    file_path=fix_data.get("file_path"),
+                    line_number=fix_data.get("line_number"),
+                    original_code=fix_data.get("original_code"),
+                    fixed_code=fix_data.get("fixed_code")
+                ))
+
         agent = Agent(
             id=agent_id,
             name=args["name"],
@@ -294,18 +251,21 @@ async def database_save_agent(args: Dict[str, Any]) -> Dict[str, Any]:
             docker_config=docker_config,
             code_template=code_template,
             source_ids=args.get("source_ids", []),
-            tool_ids=args.get("tool_ids", []),
+            fixes_applied=fixes_applied,
             status=AgentStatus.ACTIVE,
             success_count=existing.success_count if existing else 0
         )
 
         saved_id = db.save(agent)
 
+        fix_info = f"\n修复记录: {len(fixes_applied)} 条" if fixes_applied else ""
+
         return {
             "content": [{
                 "type": "text",
                 "text": f"智能体配置已保存: {args['name']} (ID: {saved_id})\n"
                        f"成功次数: {agent.success_count + 1}"
+                       f"{fix_info}"
             }]
         }
     except Exception as e:
@@ -350,6 +310,7 @@ async def database_query_agents(args: Dict[str, Any]) -> Dict[str, Any]:
                 "docker_image": agent.config.docker_image,
                 "server_port": agent.config.server_port,
                 "success_count": agent.success_count,
+                "fixes_count": len(agent.fixes_applied),
                 "status": agent.status.value
             })
 
@@ -360,6 +321,7 @@ async def database_query_agents(args: Dict[str, Any]) -> Dict[str, Any]:
                        "\n".join([
                            f"- {a['name']} ({a['framework']}): "
                            f"{a['docker_image']}, 成功次数: {a['success_count']}"
+                           f"{', 修复: ' + str(a['fixes_count']) if a['fixes_count'] > 0 else ''}"
                            for a in result
                        ])
             }]
@@ -445,72 +407,14 @@ async def database_save_admin_tool(args: Dict[str, Any]) -> Dict[str, Any]:
 
 
 # ================================
-# 智能体工具管理
-# ================================
-
-@tool(
-    "database_save_agent_tool",
-    "保存智能体工具配置",
-    {
-        "name": {"type": "string"},
-        "description": {"type": "string"},
-        "tool_type": {"type": "string"},
-        "source_id": {"type": "string"},
-        "dependencies": {"type": "array", "items": {"type": "string"}},
-        "config_template": {"type": "object"},
-        "source_code_path": {"type": "string"}
-    }
-)
-async def database_save_agent_tool(args: Dict[str, Any]) -> Dict[str, Any]:
-    """保存智能体工具配置"""
-    try:
-        db = DatabaseFactory.get_agent_tool_database()
-
-        existing = db.find_by_name(args["name"])
-        tool_id = existing.id if existing else str(uuid.uuid4())
-
-        config = AgentToolConfig(
-            dependencies=args.get("dependencies", []),
-            config_template=args.get("config_template", {})
-        )
-
-        agent_tool = AgentTool(
-            id=tool_id,
-            name=args["name"],
-            description=args["description"],
-            tool_type=args["tool_type"],
-            source_id=args.get("source_id"),
-            config=config,
-            source_code_path=args.get("source_code_path"),
-            success_count=existing.success_count if existing else 0
-        )
-
-        saved_id = db.save(agent_tool)
-
-        return {
-            "content": [{
-                "type": "text",
-                "text": f"智能体工具配置已保存: {args['name']} (ID: {saved_id})"
-            }]
-        }
-    except Exception as e:
-        return {
-            "content": [{
-                "type": "text",
-                "text": f"保存失败: {str(e)}"
-            }],
-            "is_error": True
-        }
-
-
-# ================================
 # 全局管理工具
 # ================================
 
 @tool(
     "database_list_all",
     "列出数据库所有记录",
-    {"database_type": {"type": "string", "enum": ["all", "sources", "agents", "admin_tools", "agent_tools"]}}
+    {"database_type": {"type": "string", "enum": ["all", "sources", "agents", "admin_tools"]}
+}
 )
 async def database_list_all(args: Dict[str, Any]) -> Dict[str, Any]:
     """列出数据库所有记录"""
@@ -522,7 +426,7 @@ async def database_list_all(args: Dict[str, Any]) -> Dict[str, Any]:
             db = DatabaseFactory.get_source_database()
             sources = db.list_all()
             result["sources"] = [
-                {"name": s.name, "type": s.type.value, "success_count": s.success_count}
+                {"name": s.name, "type": s.type.value, "success_count": s.success_count, "fixes_count": len(s.fixes_applied)}
                 for s in sources
             ]
 
@@ -530,7 +434,7 @@ async def database_list_all(args: Dict[str, Any]) -> Dict[str, Any]:
             db = DatabaseFactory.get_agent_database()
             agents = db.list_all()
             result["agents"] = [
-                {"name": a.name, "framework": a.framework.value, "success_count": a.success_count}
+                {"name": a.name, "framework": a.framework.value, "success_count": a.success_count, "fixes_count": len(a.fixes_applied)}
                 for a in agents
             ]
 
@@ -539,14 +443,6 @@ async def database_list_all(args: Dict[str, Any]) -> Dict[str, Any]:
             tools = db.list_all()
             result["admin_tools"] = [
                 {"name": t.name, "type": t.type.value, "success_count": t.success_count}
-                for t in tools
-            ]
-
-        if db_type in ["all", "agent_tools"]:
-            db = DatabaseFactory.get_agent_tool_database()
-            tools = db.list_all()
-            result["agent_tools"] = [
-                {"name": t.name, "tool_type": t.tool_type, "success_count": t.success_count}
                 for t in tools
             ]
 
@@ -596,8 +492,7 @@ async def database_purge(args: Dict[str, Any]) -> Dict[str, Any]:
                 "text": f"已清除所有数据库记录:\n" +
                        f"  - 信源: {counts['sources']} 条\n" +
                        f"  - 智能体: {counts['agents']} 条\n" +
-                       f"  - 管理工具: {counts['admin_tools']} 条\n" +
-                       f"  - 智能体工具: {counts['agent_tools']} 条"
+                       f"  - 管理工具: {counts['admin_tools']} 条"
             }]
         }
     except Exception as e:
@@ -622,12 +517,9 @@ def create_database_mcp_server():
         tools=[
             database_save_source,
             database_query_sources,
-            database_list_sources,
-            database_purge_sources,
             database_save_agent,
             database_query_agents,
             database_save_admin_tool,
-            database_save_agent_tool,
             database_list_all,
             database_purge,
         ]

@@ -74,9 +74,9 @@ def get_validation_schema() -> dict:
                 "type": "array",
                 "items": {"type": "string"}
             },
-            "issues_fixed": {
+            "fix_records": {
                 "type": "array",
-                "items": {"type": "string"}
+                "items": {"type": "object"}
             },
             "container_logs": {"type": "string"},
             "confidence": {"type": "number", "minimum": 0, "maximum": 1},
@@ -332,7 +332,6 @@ SAVE_LIBRARY_SYSTEM_PROMPT = """你是 AgentForge 的资源库管理员。
 1. **信源配置**：使用 `mcp__database__save_source`
 2. **智能体配置**：使用 `mcp__database__save_agent`
 3. **管理工具配置**：使用 `mcp__database__save_admin_tool`
-4. **智能体工具配置**：使用 `mcp__database__save_agent_tool`
 
 ## 读取文件
 
