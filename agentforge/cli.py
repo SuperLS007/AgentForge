@@ -20,7 +20,7 @@ from rich.align import Align
 from agentforge import Config
 from agentforge.workflow.engine import WorkflowEngine
 from agentforge.database.database import DatabaseFactory
-from agentforge.database.models import Source, Agent, AdminTool, AgentTool
+from agentforge.database.models import Source, Agent, AdminTool
 
 
 console = Console()
@@ -251,27 +251,15 @@ def list_menu():
     else:
         table.add_row("🔧 管理工具", "[dim](空)[/dim]", "", "")
 
-    # 智能体工具
-    agent_tool_db = DatabaseFactory.get_agent_tool_database()
-    agent_tools = agent_tool_db.list_all()
-
-    if agent_tools:
-        for t in agent_tools:
-            detail = f"[dim]{t.tool_type}[/dim]"
-            table.add_row("🛠️ 智能体工具", t.name, detail, str(t.success_count))
-    else:
-        table.add_row("🛠️ 智能体工具", "[dim](空)[/dim]", "", "")
-
     console.print(table)
     console.print()
 
     # 统计信息
-    total = len(sources) + len(agents) + len(admin_tools) + len(agent_tools)
+    total = len(sources) + len(agents) + len(admin_tools)
     console.print(f"[bold]总计:[/bold] {total} 条资源记录")
     console.print(f"  [dim]• 信源: {len(sources)}[/dim]")
     console.print(f"  [dim]• 智能体: {len(agents)}[/dim]")
     console.print(f"  [dim]• 管理工具: {len(admin_tools)}[/dim]")
-    console.print(f"  [dim]• 智能体工具: {len(agent_tools)}[/dim]")
     console.print()
 
     Prompt.ask("[bold cyan]按 Enter 返回主菜单[/bold cyan]")
@@ -292,18 +280,15 @@ def purge_menu():
         source_db = DatabaseFactory.get_source_database()
         agent_db = DatabaseFactory.get_agent_database()
         admin_tool_db = DatabaseFactory.get_admin_tool_database()
-        agent_tool_db = DatabaseFactory.get_agent_tool_database()
 
         source_count = len(source_db.list_all())
         agent_count = len(agent_db.list_all())
         admin_tool_count = len(admin_tool_db.list_all())
-        agent_tool_count = len(agent_tool_db.list_all())
 
         console.print("\n[bold]当前资源统计：[/bold]\n")
         console.print(f"  📦 信源: [cyan]{source_count}[/cyan] 条")
         console.print(f"  🤖 智能体: [cyan]{agent_count}[/cyan] 条")
         console.print(f"  🔧 管理工具: [cyan]{admin_tool_count}[/cyan] 条")
-        console.print(f"  🛠️ 智能体工具: [cyan]{agent_tool_count}[/cyan] 条")
         console.print()
 
         table = Table(show_header=False, box=box.ROUNDED, border_style="red")
@@ -313,8 +298,7 @@ def purge_menu():
         table.add_row("1", "清除 📦 信源")
         table.add_row("2", "清除 🤖 智能体")
         table.add_row("3", "清除 🔧 管理工具")
-        table.add_row("4", "清除 🛠️ 智能体工具")
-        table.add_row("5", "清除 [bold red]全部[/bold red]")
+        table.add_row("4", "清除 [bold red]全部[/bold red]")
         table.add_row("0", "← 返回主菜单")
 
         console.print(table)
@@ -322,7 +306,7 @@ def purge_menu():
 
         choice = Prompt.ask(
             "[bold yellow]请选择要清除的资源类型[/bold yellow]",
-            choices=["0", "1", "2", "3", "4", "5"],
+            choices=["0", "1", "2", "3", "4"],
             default="0"
         )
 
@@ -347,13 +331,7 @@ def purge_menu():
             else:
                 purge_admin_tools_menu(admin_tool_db)
         elif choice == "4":
-            if agent_tool_count == 0:
-                show_warning("智能体工具数据库为空，无需清除")
-                Prompt.ask("\n按 Enter 继续")
-            else:
-                purge_agent_tools_menu(agent_tool_db)
-        elif choice == "5":
-            total_count = source_count + agent_count + admin_tool_count + agent_tool_count
+            total_count = source_count + agent_count + admin_tool_count
             if total_count == 0:
                 show_warning("所有数据库均为空，无需清除")
                 Prompt.ask("\n按 Enter 继续")
@@ -551,70 +529,6 @@ def purge_admin_tools_menu(admin_tool_db):
                 Prompt.ask("\n按 Enter 继续")
 
 
-def purge_agent_tools_menu(agent_tool_db):
-    """清除智能体工具子菜单"""
-    while True:
-        console.clear()
-        show_banner()
-        show_header("清除智能体工具")
-
-        tools = agent_tool_db.list_all()
-
-        if not tools:
-            show_warning("智能体工具数据库为空")
-            Prompt.ask("\n按 Enter 返回")
-            return
-
-        # 显示智能体工具列表
-        table = Table(box=box.ROUNDED, border_style="cyan")
-        table.add_column("序号", style="bold cyan", width=6)
-        table.add_column("名称", style="bold green")
-        table.add_column("工具类型", style="yellow")
-        table.add_column("源码路径", style="dim white")
-        table.add_column("成功次数", justify="right")
-
-        for i, t in enumerate(tools, 1):
-            source_path = t.source_code_path or "-"
-            table.add_row(str(i), t.name, t.tool_type, source_path, str(t.success_count))
-
-        console.print(table)
-        console.print()
-
-        # 操作选项
-        console.print("[bold yellow]操作选项：[/bold yellow]")
-        console.print("  [red]1-n[/red]     - 删除指定序号的智能体工具")
-        console.print("  [red]all[/red]     - 删除全部智能体工具")
-        console.print("  [dim]0[/dim]       - 返回上一级")
-        console.print()
-
-        choice = Prompt.ask("[bold yellow]请选择[/bold yellow]", default="0").lower()
-
-        if choice == "0":
-            return
-        elif choice == "all":
-            if Confirm.ask(f"\n[bold red]确定要删除全部 {len(tools)} 条智能体工具吗？[/bold red]", default=False):
-                count = agent_tool_db.purge()
-                show_success(f"已清除 {count} 条智能体工具记录")
-                Prompt.ask("\n按 Enter 继续")
-                return
-        else:
-            try:
-                idx = int(choice) - 1
-                if 0 <= idx < len(tools):
-                    tool = tools[idx]
-                    if Confirm.ask(f"\n[bold red]确定要删除智能体工具 '{tool.name}' 吗？[/bold red]", default=False):
-                        agent_tool_db.delete(tool.id)
-                        show_success(f"已删除智能体工具 '{tool.name}'")
-                        Prompt.ask("\n按 Enter 继续")
-                        return
-                else:
-                    show_warning("序号超出范围")
-                    Prompt.ask("\n按 Enter 继续")
-            except ValueError:
-                show_warning("无效的输入")
-                Prompt.ask("\n按 Enter 继续")
-
-
 def purge_all_menu():
     """清除全部资源"""
     console.clear()
@@ -625,18 +539,15 @@ def purge_all_menu():
     source_db = DatabaseFactory.get_source_database()
     agent_db = DatabaseFactory.get_agent_database()
     admin_tool_db = DatabaseFactory.get_admin_tool_database()
-    agent_tool_db = DatabaseFactory.get_agent_tool_database()
 
     source_count = len(source_db.list_all())
     agent_count = len(agent_db.list_all())
     admin_tool_count = len(admin_tool_db.list_all())
-    agent_tool_count = len(agent_tool_db.list_all())
 
     console.print("\n[bold red]⚠ 警告：此操作将清除以下所有资源：[/bold red]\n")
     console.print(f"  📦 信源: [cyan]{source_count}[/cyan] 条")
     console.print(f"  🤖 智能体: [cyan]{agent_count}[/cyan] 条")
     console.print(f"  🔧 管理工具: [cyan]{admin_tool_count}[/cyan] 条")
-    console.print(f"  🛠️ 智能体工具: [cyan]{agent_tool_count}[/cyan] 条")
     console.print()
 
     if Confirm.ask("[bold red]确定要清除全部资源吗？此操作不可撤销！[/bold red]", default=False):
@@ -646,7 +557,6 @@ def purge_all_menu():
         console.print(f"\n  已清除信源: [cyan]{counts['sources']}[/cyan] 条")
         console.print(f"  已清除智能体: [cyan]{counts['agents']}[/cyan] 条")
         console.print(f"  已清除管理工具: [cyan]{counts['admin_tools']}[/cyan] 条")
-        console.print(f"  已清除智能体工具: [cyan]{counts['agent_tools']}[/cyan] 条")
         console.print()
     else:
         show_info("已取消操作")
