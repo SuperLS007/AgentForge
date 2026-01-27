@@ -1,0 +1,100 @@
+# AgentForge .gitignore
+
+# ============================
+# 环境配置
+# ============================
+.env
+.env.local
+.env.*.local
+
+# ============================
+# Python
+# ============================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+pip-wheel-metadata/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# ============================
+# Virtual Environment
+# ============================
+venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+.venv/
+
+# ============================
+# IDE
+# ============================
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# ============================
+# Claude
+# ============================
+.claude/settings.local.json
+.claude/cache/
+
+# ============================
+# Project Data
+# ============================
+# 数据库文件
+data/databases/*.db
+data/databases/*.db-shm
+data/databases/*.db-wal
+
+# 日志文件
+data/logs/
+
+# 输出文件（保留目录结构）
+data/output/*/
+
+# ============================
+# Testing
+# ============================
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+
+# ============================
+# MyPy
+# ============================
+.mypy_cache/
+.dmypy.json
+dmypy.json
+
+# ============================
+# Jupyter Notebook
+# ============================
+.ipynb_checkpoints
+
+# ============================
+# Docker
+# ============================
+docker-compose.override.yml
