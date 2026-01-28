@@ -2,7 +2,7 @@
 # 智能体自动化部署框架
 
 # ============================
-# Core Dependencies
+# 核心依赖
 # ============================
 
 # Claude Agent SDK - Anthropic 官方 SDK
@@ -12,7 +12,7 @@ claude-agent-sdk>=0.1.0
 python-dotenv>=1.0.0
 
 # ============================
-# CLI Dependencies
+# CLI 依赖
 # ============================
 
 # CLI 框架
@@ -22,36 +22,35 @@ click>=8.1.0
 rich>=13.7.0
 
 # ============================
-# Database Dependencies
+# 数据库依赖
 # ============================
 
-# 数据库操作（SQLite 内置，无需额外依赖）
+# SQLite 是 Python 内置的，无需额外依赖
 
 # ============================
-# Development Dependencies
+# 开发依赖（可选）
 # ============================
 
 # 代码格式化
-black>=23.0.0
+# black>=23.0.0
 
 # 代码检查
-pylint>=3.0.0
+# pylint>=3.0.0
 
 # 类型检查
-mypy>=1.0.0
+# mypy>=1.0.0
 
 # ============================
-# Optional Dependencies
+# 说明
 # ============================
-
-# 如果需要使用 LangChain
-# langchain>=0.1.0
-# langchain-openai>=0.0.2
-
-# 如果需要使用 FastAPI（生成的智能体）
-# fastapi>=0.109.0
-# uvicorn[standard]>=0.27.0
-# pydantic>=2.5.3
-
-# Docker 客户端（如果需要本地 Docker 操作）
-# docker>=7.0.0
+#
+# 以下依赖由生成的智能体使用，不需要安装到 AgentForge 主项目：
+# - fastapi>=0.104.0
+# - uvicorn[standard]>=0.24.0
+# - pydantic>=2.5.0
+# - openai>=1.0.0
+# - redis>=5.0.0
+# - psycopg2-binary>=2.9.9
+# - pymongo>=4.6.1
+#
+# 这些依赖会自动包含在每个智能体项目的 requirements.txt 中

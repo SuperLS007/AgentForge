@@ -39,6 +39,51 @@ class AdminToolType(str, Enum):
     CUSTOM = "custom"
 
 
+# ================================
+# 管理工具映射表
+# ================================
+
+# 信源类型到管理工具的映射（根据 skill.md 中的定义）
+ADMIN_TOOL_MAPPING = {
+    # 信源类型 -> (工具名称, Docker镜像, 默认端口, 描述)
+    SourceType.REDIS: ("redis-insight", "redis/redisinsight:latest", 8001, "Redis Web 管理界面"),
+    SourceType.POSTGRESQL: ("pgadmin4", "dpage/pgadmin4:latest", 5050, "PostgreSQL Web 管理界面"),
+    SourceType.MYSQL: ("phpmyadmin", "phpmyadmin:latest", 8080, "MySQL Web 管理界面"),
+    SourceType.MONGODB: ("mongo-express", "mongo-express:latest", 8081, "MongoDB Web 管理界面"),
+    SourceType.KAFKA: ("kafka-ui", "provectuslabs/kafka-ui:latest", 8080, "Kafka Web 管理界面"),
+    SourceType.RABBITMQ: ("rabbitmq-management", "rabbitmq:management", 15672, "RabbitMQ 管理插件"),
+    SourceType.QDRANT: ("qdrant-dashboard", "qdrant/qdrant:latest", 6333, "Qdrant Web 管理界面"),
+    SourceType.CHROMA: ("chroma-ui", "chromadb/chroma:latest", 8000, "Chroma Web 管理界面"),
+}
+
+
+def get_default_admin_tool(source_type: SourceType) -> Optional[Dict[str, Any]]:
+    """
+    根据信源类型获取默认管理工具配置
+
+    Args:
+        source_type: 信源类型
+
+    Returns:
+        包含管理工具配置的字典，如果没有匹配则返回 None
+    """
+    if source_type not in ADMIN_TOOL_MAPPING:
+        return None
+
+    name, docker_image, port, description = ADMIN_TOOL_MAPPING[source_type]
+
+    return {
+        "name": name,
+        "type": AdminToolType.WEB_CONSOLE,
+        "description": description,
+        "docker_image": docker_image,
+        "default_port": port,
+        "environment": {},
+        "volumes": [],
+        "depends_on": [source_type.value]
+    }
+
+
 class AgentFramework(str, Enum):
     """智能体框架枚举"""
     LANGCHAIN = "langchain"

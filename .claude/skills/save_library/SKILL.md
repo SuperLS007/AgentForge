@@ -85,11 +85,26 @@ max_rounds: 3
 }
 ```
 
-### 步骤 4：保存管理工具配置（必须有）
+### 步骤 4：保存管理工具配置（必须）
 
-**【重要】管理工具是必须保存的！**
+**【重要】管理工具是必须保存的！每个信源都必须有对应的管理工具！**
 
-如果部署了管理工具（如 phpMyAdmin, pgAdmin），使用 `mcp__database__save_admin_tool`：
+从 `docker-compose.yml` 中提取管理工具配置，使用 `mcp__database__save_admin_tool` 保存：
+
+**如果构建阶段没有生成管理工具，你必须根据信源类型补充管理工具配置！**
+
+**常见信源的管理工具映射**：
+
+| 信源类型 | 管理工具 | Docker 镜像 | 默认端口 |
+|----------|----------|------------|----------|
+| Redis | Redis Insight | `redis/redisinsight:latest` | 8001 |
+| PostgreSQL | pgAdmin4 | `dpage/pgadmin4:latest` | 5050 |
+| MySQL | phpMyAdmin | `phpmyadmin:latest` | 8080 |
+| MongoDB | Mongo Express | `mongo-express:latest` | 8081 |
+| Kafka | Kafka UI | `provectuslabs/kafka-ui:latest` | 8080 |
+| RabbitMQ | Management Plugin | `rabbitmq:management` | 15672 |
+
+使用以下格式保存管理工具配置：
 
 ```json
 {

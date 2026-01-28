@@ -115,10 +115,15 @@ limit: 5
 
 ## 输出格式
 
-返回 JSON 格式的资源配置，包含：
+**你已通过 `output_format` 配置启用了结构化输出。SDK 会自动验证你的返回值是否符合 JSON Schema。**
+
+必须返回符合以下格式的资源配置：
 - sources: 信源配置列表
-- agent: 智能体框架配置
-- 每个配置标注 config_from（database 或 search）
+- admin_tools: 管理工具配置列表
+- framework: 智能体框架配置
+- 每个配置标注 from_database 或来自搜索
+
+**【重要】在完成所有工具调用后，工作流会自动返回结构化输出。你不需要也不应该显式返回 JSON。**
 
 ## 注意事项
 
@@ -127,3 +132,4 @@ limit: 5
 3. 搜索时要注意时效性
 4. 记录所有搜索到的最佳实践链接
 5. 总结搜索到的最佳实践的情况
+6. 管理工具必须与信源对应（如 Redis 对应 Redis Insight）

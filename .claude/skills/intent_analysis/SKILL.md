@@ -68,7 +68,9 @@ max_rounds: 3
 
 ### 步骤 3：输出结果
 
-使用 structured_output 返回 JSON 格式：
+你已通过 `output_format` 配置启用了结构化输出。SDK 会自动验证你的返回值是否符合 JSON Schema。
+
+**必须返回符合以下格式的结果**：
 
 ```json
 {
@@ -89,6 +91,8 @@ max_rounds: 3
   "rejection_reason": "这是一个代码解释请求，与创建智能体无关"
 }
 ```
+
+**【重要】在完成分析后，工作流会自动返回结构化输出。你不需要也不应该显式返回 JSON。**
 
 ## 注意事项
 

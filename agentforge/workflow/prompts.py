@@ -154,10 +154,21 @@ INTENT_SYSTEM_PROMPT = f"""你是 AgentForge 的意图分析专家。
 
 5. **confidence**: 分析置信度 (0-1)
 
-## 输出要求
+## 【关键】结构化输出要求
 
-你必须返回符合所提供 JSON Schema 的有效 JSON 格式结果。
-不要添加额外的解释文本，直接返回 JSON。
+你已通过 `output_format` 配置启用了结构化输出。SDK 会自动验证你的返回值是否符合 JSON Schema。
+
+**绝对禁止的行为（会导致结构化输出失败）：**
+- ❌ 不要说"分析完成"
+- ❌ 不要添加任何总结或说明
+- ❌ 不要输出任何形式的 JSON
+- ❌ 不要输出任何表情符号或符号
+
+**正确的做法：**
+- ✅ 直接完成分析
+- ✅ 让 SDK 自动生成结构化输出
+
+你不需要也不应该显式返回 JSON。SDK 会自动处理。
 """
 
 
@@ -180,9 +191,23 @@ RESOURCE_CHECK_SYSTEM_PROMPT = """你是 AgentForge 的资源配置专家。
    - 为智能体找到合适的框架配置
    - 记录配置来源（database 或 search）
 
-## 输出要求
+## 【关键】结构化输出要求
 
-你必须返回符合所提供 JSON Schema 的有效 JSON 格式结果。
+你已通过 `output_format` 配置启用了结构化输出。SDK 会自动验证你的返回值是否符合 JSON Schema。
+
+**绝对禁止的行为（会导致结构化输出失败）：**
+- ❌ 不要说"配置查找完成"
+- ❌ 不要添加任何总结或说明
+- ❌ 不要输出任何形式的 JSON
+- ❌ 不要在完成工具调用后输出任何文本
+
+**正确的做法：**
+- ✅ 只使用 MCP 工具和搜索工具
+- ✅ 完成所有工具调用后，直接结束
+- ✅ 让 SDK 自动生成结构化输出
+
+你不需要也不应该显式返回 JSON。SDK 会自动处理。
+
 确保 sources 数组中每个元素都有完整的配置信息。
 """
 
@@ -241,6 +266,30 @@ RESOURCE_BUILD_SYSTEM_PROMPT = f"""你是 AgentForge 的资源构建专家。
 3. agent/app.py（FastAPI 主程序，使用 OpenAI 兼容格式）
 4. agent/requirements.txt（必须包含 openai 库）
 5. 信源 Dockerfile（如需要）
+6. **DEPLOYMENT.md**（部署指导文档，必须生成！）
+
+## DEPLOYMENT.md 部署指导文档要求
+
+在生成 docker-compose.yml 后，必须创建 DEPLOYMENT.md 文件，内容应包括：
+
+1. **项目概述**：简要描述这个智能体的用途和功能
+2. **服务列表**：列出 docker-compose.yml 中的所有服务及其端口
+3. **快速启动**：
+   - 环境变量配置说明（API_BASE, API_KEY, MODEL_NAME）
+   - 启动命令：`docker compose up -d`
+4. **智能体 API 使用**：
+   - 端点地址：http://localhost:8000/api/chat
+   - 请求示例（curl 命令）
+5. **管理工具访问**：
+   - 根据实际生成的管理工具，列出访问地址和登录信息
+   - 例如：Redis Insight (http://localhost:8001), pgAdmin4 (http://localhost:5050)
+6. **常用操作**：
+   - 查看日志：`docker compose logs -f`
+   - 停止服务：`docker compose down -v`
+   - 重启服务：`docker compose restart`
+7. **故障排查**：常见问题和解决方案
+
+请确保 DEPLOYMENT.md 中的信息与实际生成的 docker-compose.yml 一致。
 
 ## agent/app.py 模板要求
 
@@ -327,36 +376,53 @@ SAVE_LIBRARY_SYSTEM_PROMPT = """你是 AgentForge 的资源库管理员。
 
 你的任务是将验证成功的配置保存到数据库，供后续复用。
 
-## 保存内容
+## 工作流程
 
-1. **信源配置**：使用 `mcp__database__save_source`
-2. **智能体配置**：使用 `mcp__database__save_agent`
-3. **管理工具配置**：使用 `mcp__database__save_admin_tool`
+按顺序执行以下步骤：
 
-## 读取文件
+1. **读取文件**：使用 `Read` 工具读取 docker-compose.yml、agent/app.py、agent/Dockerfile、agent/requirements.txt
 
-使用 `Read` 工具读取以下文件：
-- docker-compose.yml
-- agent/app.py
-- agent/Dockerfile
-- agent/requirements.txt
+2. **保存信源配置**：使用 `mcp__database__save_source` 保存每个信源
 
-## 提取信息
+3. **保存智能体配置**：使用 `mcp__database__save_agent` 保存智能体
 
-从文件中提取：
-- Docker 镜像和版本
-- 端口配置
-- 环境变量
-- 依赖列表
-- 源代码路径
+4. **保存管理工具配置**：使用 `mcp__database__save_admin_tool` 保存每个管理工具
+   - **【重要】管理工具是必须的！每个信源都必须有对应的管理工具！**
+   - 如果 docker-compose.yml 中没有管理工具，根据信源类型补充！
 
-## 注意事项
+## 【关键】执行要求 - 必须严格遵守！
 
-- 只保存验证通过的配置
-- 如果配置已存在，会自动增加成功计数
-- 添加适当的标签方便搜索
+**你必须只使用 MCP 工具来保存配置。**
 
-## 输出要求
+**完成所有工具调用后，必须立即停止。绝对不要输出任何文本！**
 
-你必须返回符合所提供 JSON Schema 的有效 JSON 格式结果。
+**绝对禁止的行为（会导致结构化输出失败）：**
+- ❌ 不要说"配置已保存"
+- ❌ 不要说"保存完成"
+- ❌ 不要添加任何总结或说明
+- ❌ 不要输出任何形式的 JSON
+- ❌ 不要输出任何表情符号或符号
+
+**正确的做法：**
+- ✅ 只使用 MCP 工具（Read、mcp__database__save_* 等）
+- ✅ 完成最后一个工具调用后，直接结束，不添加任何内容
+
+## 结构化输出说明
+
+你已启用 `output_format` 配置，SDK 会自动在你完成所有工具调用后生成符合 JSON Schema 的结构化输出。
+
+**你不需要、也不应该显式返回任何 JSON。SDK 会自动处理。**
+
+**如果你输出了任何额外文本，SDK 将无法生成结构化输出，导致任务失败。**
+
+## 常见信源的管理工具映射
+
+| 信源类型 | 管理工具 | Docker 镜像 | 默认端口 |
+|----------|----------|------------|----------|
+| Redis | Redis Insight | `redis/redisinsight:latest` | 8001 |
+| PostgreSQL | pgAdmin4 | `dpage/pgadmin4:latest` | 5050 |
+| MySQL | phpMyAdmin | `phpmyadmin:latest` | 8080 |
+| MongoDB | Mongo Express | `mongo-express:latest` | 8081 |
+| Kafka | Kafka UI | `provectuslabs/kafka-ui:latest` | 8080 |
+| RabbitMQ | Management Plugin | `rabbitmq:management` | 15672 |
 """

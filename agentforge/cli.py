@@ -207,9 +207,392 @@ def create_menu():
 
 def list_menu():
     """列出资源菜单"""
+    while True:
+        console.clear()
+        show_banner()
+        show_header("资源数据库")
+
+        # 获取各类型资源数量
+        source_db = DatabaseFactory.get_source_database()
+        agent_db = DatabaseFactory.get_agent_database()
+        admin_tool_db = DatabaseFactory.get_admin_tool_database()
+
+        source_count = len(source_db.list_all())
+        agent_count = len(agent_db.list_all())
+        admin_tool_count = len(admin_tool_db.list_all())
+        total = source_count + agent_count + admin_tool_count
+
+        # 显示汇总信息
+        console.print("\n[bold]资源统计汇总：[/bold]\n")
+        console.print(f"  📦 信源:       [cyan]{source_count}[/cyan] 条")
+        console.print(f"  🤖 智能体:     [cyan]{agent_count}[/cyan] 条")
+        console.print(f"  🔧 管理工具:   [cyan]{admin_tool_count}[/cyan] 条")
+        console.print(f"  [bold]总计:       [yellow]{total}[/yellow] 条\n")
+
+        # 如果数据库为空，直接返回
+        if total == 0:
+            console.print("[dim]资源库为空，请先创建智能体以积累资源。[/dim]\n")
+            Prompt.ask("[bold cyan]按 Enter 返回主菜单[/bold cyan]")
+            return
+
+        # 操作选项
+        table = Table(show_header=False, box=box.ROUNDED, border_style="cyan")
+        table.add_column("选项", style="bold cyan", width=8)
+        table.add_column("操作", style="bold white")
+
+        table.add_row("1", "查看 📦 信源详情")
+        table.add_row("2", "查看 🤖 智能体详情")
+        table.add_row("3", "查看 🔧 管理工具详情")
+        table.add_row("4", "查看全部资源（列表视图）")
+        table.add_row("0", "← 返回主菜单")
+
+        console.print(table)
+        console.print()
+
+        choice = Prompt.ask(
+            "[bold yellow]请选择要查看的资源类型[/bold yellow]",
+            choices=["0", "1", "2", "3", "4"],
+            default="0"
+        )
+
+        if choice == "0":
+            return
+        elif choice == "1":
+            list_sources_menu(source_db)
+        elif choice == "2":
+            list_agents_menu(agent_db)
+        elif choice == "3":
+            list_admin_tools_menu(admin_tool_db)
+        elif choice == "4":
+            list_all_view_menu()
+
+
+def list_sources_menu(source_db):
+    """查看信源详情菜单"""
+    while True:
+        console.clear()
+        show_banner()
+        show_header("📦 信源资源库")
+
+        sources = source_db.list_all()
+
+        if not sources:
+            console.print("\n[dim]信源库为空[/dim]\n")
+            Prompt.ask("[bold cyan]按 Enter 返回[/bold cyan]")
+            return
+
+        # 显示信源列表
+        table = Table(box=box.ROUNDED, border_style="cyan")
+        table.add_column("序号", style="bold cyan", width=6)
+        table.add_column("名称", style="bold green")
+        table.add_column("类型", style="yellow")
+        table.add_column("Docker 镜像", style="dim white")
+        table.add_column("端口", style="blue")
+        table.add_column("成功", style="green", justify="right")
+        table.add_column("修复", style="magenta", justify="right")
+
+        for i, s in enumerate(sources, 1):
+            fix_count = len(s.fixes_applied)
+            table.add_row(
+                str(i),
+                s.name,
+                s.type.value,
+                s.config.docker_image[:30] + "..." if len(s.config.docker_image) > 30 else s.config.docker_image,
+                str(s.config.port),
+                str(s.success_count),
+                str(fix_count)
+            )
+
+        console.print(table)
+        console.print()
+
+        # 操作选项
+        console.print("[bold yellow]操作选项：[/bold yellow]")
+        console.print("  [cyan]1-n[/cyan]     - 查看指定序号信源的详细配置")
+        console.print("  [dim]0[/dim]       - 返回上一级")
+        console.print()
+
+        choice = Prompt.ask("[bold yellow]请选择[/bold yellow]", default="0")
+
+        if choice == "0":
+            return
+        else:
+            try:
+                idx = int(choice) - 1
+                if 0 <= idx < len(sources):
+                    show_source_detail(sources[idx])
+                    Prompt.ask("\n按 Enter 继续")
+                else:
+                    show_warning("序号超出范围")
+                    Prompt.ask("\n按 Enter 继续")
+            except ValueError:
+                show_warning("无效的输入")
+                Prompt.ask("\n按 Enter 继续")
+
+
+def show_source_detail(source):
+    """显示信源详细信息"""
     console.clear()
     show_banner()
-    show_header("资源数据库")
+    show_header(f"📦 {source.name} - 详细信息")
+
+    # 基本信息
+    info_table = Table(box=box.ROUNDED, border_style="cyan", show_header=False)
+    info_table.add_column("属性", style="bold yellow")
+    info_table.add_column("值", style="white")
+
+    info_table.add_row("ID", source.id[:8] + "...")
+    info_table.add_row("名称", source.name)
+    info_table.add_row("类型", source.type.value)
+    info_table.add_row("描述", source.description or "-")
+    info_table.add_row("Docker 镜像", source.config.docker_image)
+    info_table.add_row("版本", source.config.version)
+    info_table.add_row("端口", str(source.config.port))
+    info_table.add_row("成功次数", str(source.success_count))
+    info_table.add_row("修复记录", str(len(source.fixes_applied)) + " 条")
+
+    console.print(info_table)
+    console.print()
+
+    # 环境变量
+    if source.config.environment:
+        console.print("[bold]环境变量：[/bold]")
+        env_table = Table(box=box.ROUNDED, border_style="dim")
+        env_table.add_column("变量名", style="cyan")
+        env_table.add_column("值", style="white")
+        for key, value in source.config.environment.items():
+            env_table.add_row(key, str(value)[:50])
+        console.print(env_table)
+        console.print()
+
+    # 修复记录
+    if source.fixes_applied:
+        console.print("[bold]修复记录：[/bold]")
+        fix_table = Table(box=box.ROUNDED, border_style="magenta")
+        fix_table.add_column("序号", style="bold magenta", width=6)
+        fix_table.add_column("问题描述", style="white")
+        fix_table.add_column("解决方案", style="green")
+        for i, fix in enumerate(source.fixes_applied[:5], 1):  # 最多显示5条
+            fix_table.add_row(str(i), fix.issue[:50], fix.solution[:50])
+        console.print(fix_table)
+        if len(source.fixes_applied) > 5:
+            console.print(f"[dim]...还有 {len(source.fixes_applied) - 5} 条记录[/dim]")
+        console.print()
+
+    # 标签
+    if source.tags:
+        console.print(f"[bold]标签：[/bold] {', '.join(source.tags)}")
+        console.print()
+
+
+def list_agents_menu(agent_db):
+    """查看智能体详情菜单"""
+    while True:
+        console.clear()
+        show_banner()
+        show_header("🤖 智能体资源库")
+
+        agents = agent_db.list_all()
+
+        if not agents:
+            console.print("\n[dim]智能体库为空[/dim]\n")
+            Prompt.ask("[bold cyan]按 Enter 返回[/bold cyan]")
+            return
+
+        # 显示智能体列表
+        table = Table(box=box.ROUNDED, border_style="cyan")
+        table.add_column("序号", style="bold cyan", width=6)
+        table.add_column("名称", style="bold green")
+        table.add_column("框架", style="yellow")
+        table.add_column("状态", style="blue")
+        table.add_column("端口", style="dim white")
+        table.add_column("成功", style="green", justify="right")
+        table.add_column("修复", style="magenta", justify="right")
+
+        for i, a in enumerate(agents, 1):
+            fix_count = len(a.fixes_applied)
+            table.add_row(
+                str(i),
+                a.name,
+                a.framework.value,
+                a.status.value,
+                str(a.config.server_port),
+                str(a.success_count),
+                str(fix_count)
+            )
+
+        console.print(table)
+        console.print()
+
+        # 操作选项
+        console.print("[bold yellow]操作选项：[/bold yellow]")
+        console.print("  [cyan]1-n[/cyan]     - 查看指定序号智能体的详细配置")
+        console.print("  [dim]0[/dim]       - 返回上一级")
+        console.print()
+
+        choice = Prompt.ask("[bold yellow]请选择[/bold yellow]", default="0")
+
+        if choice == "0":
+            return
+        else:
+            try:
+                idx = int(choice) - 1
+                if 0 <= idx < len(agents):
+                    show_agent_detail(agents[idx])
+                    Prompt.ask("\n按 Enter 继续")
+                else:
+                    show_warning("序号超出范围")
+                    Prompt.ask("\n按 Enter 继续")
+            except ValueError:
+                show_warning("无效的输入")
+                Prompt.ask("\n按 Enter 继续")
+
+
+def show_agent_detail(agent):
+    """显示智能体详细信息"""
+    console.clear()
+    show_banner()
+    show_header(f"🤖 {agent.name} - 详细信息")
+
+    # 基本信息
+    info_table = Table(box=box.ROUNDED, border_style="cyan", show_header=False)
+    info_table.add_column("属性", style="bold yellow")
+    info_table.add_column("值", style="white")
+
+    info_table.add_row("ID", agent.id[:8] + "...")
+    info_table.add_row("名称", agent.name)
+    info_table.add_row("框架", agent.framework.value)
+    info_table.add_row("状态", agent.status.value)
+    info_table.add_row("描述", agent.description or "-")
+    info_table.add_row("Docker 镜像", agent.config.docker_image)
+    info_table.add_row("服务端口", str(agent.config.server_port))
+    info_table.add_row("成功次数", str(agent.success_count))
+    info_table.add_row("修复记录", str(len(agent.fixes_applied)) + " 条")
+
+    console.print(info_table)
+    console.print()
+
+    # 系统提示词
+    if agent.system_prompt:
+        console.print("[bold]系统提示词：[/bold]")
+        console.print(f"[dim]{agent.system_prompt[:200]}...[/dim]\n")
+
+    # 依赖
+    if agent.config.dependencies:
+        console.print(f"[bold]依赖库：[/bold] {', '.join(agent.config.dependencies)}\n")
+
+    # 修复记录
+    if agent.fixes_applied:
+        console.print("[bold]修复记录：[/bold]")
+        fix_table = Table(box=box.ROUNDED, border_style="magenta")
+        fix_table.add_column("序号", style="bold magenta", width=6)
+        fix_table.add_column("问题描述", style="white")
+        fix_table.add_column("解决方案", style="green")
+        for i, fix in enumerate(agent.fixes_applied[:5], 1):
+            fix_table.add_row(str(i), fix.issue[:50], fix.solution[:50])
+        console.print(fix_table)
+        if len(agent.fixes_applied) > 5:
+            console.print(f"[dim]...还有 {len(agent.fixes_applied) - 5} 条记录[/dim]")
+        console.print()
+
+
+def list_admin_tools_menu(admin_tool_db):
+    """查看管理工具详情菜单"""
+    while True:
+        console.clear()
+        show_banner()
+        show_header("🔧 管理工具资源库")
+
+        tools = admin_tool_db.list_all()
+
+        if not tools:
+            console.print("\n[dim]管理工具库为空[/dim]\n")
+            Prompt.ask("[bold cyan]按 Enter 返回[/bold cyan]")
+            return
+
+        # 显示管理工具列表
+        table = Table(box=box.ROUNDED, border_style="cyan")
+        table.add_column("序号", style="bold cyan", width=6)
+        table.add_column("名称", style="bold green")
+        table.add_column("类型", style="yellow")
+        table.add_column("访问地址", style="blue")
+        table.add_column("成功", style="green", justify="right")
+
+        for i, t in enumerate(tools, 1):
+            access_url = t.access_url or "-"
+            table.add_row(
+                str(i),
+                t.name,
+                t.type.value,
+                access_url[:40] if access_url != "-" else "-",
+                str(t.success_count)
+            )
+
+        console.print(table)
+        console.print()
+
+        # 操作选项
+        console.print("[bold yellow]操作选项：[/bold yellow]")
+        console.print("  [cyan]1-n[/cyan]     - 查看指定序号管理工具的详细配置")
+        console.print("  [dim]0[/dim]       - 返回上一级")
+        console.print()
+
+        choice = Prompt.ask("[bold yellow]请选择[/bold yellow]", default="0")
+
+        if choice == "0":
+            return
+        else:
+            try:
+                idx = int(choice) - 1
+                if 0 <= idx < len(tools):
+                    show_admin_tool_detail(tools[idx])
+                    Prompt.ask("\n按 Enter 继续")
+                else:
+                    show_warning("序号超出范围")
+                    Prompt.ask("\n按 Enter 继续")
+            except ValueError:
+                show_warning("无效的输入")
+                Prompt.ask("\n按 Enter 继续")
+
+
+def show_admin_tool_detail(tool):
+    """显示管理工具详细信息"""
+    console.clear()
+    show_banner()
+    show_header(f"🔧 {tool.name} - 详细信息")
+
+    # 基本信息
+    info_table = Table(box=box.ROUNDED, border_style="cyan", show_header=False)
+    info_table.add_column("属性", style="bold yellow")
+    info_table.add_column("值", style="white")
+
+    info_table.add_row("ID", tool.id[:8] + "...")
+    info_table.add_row("名称", tool.name)
+    info_table.add_row("类型", tool.type.value)
+    info_table.add_row("描述", tool.description or "-")
+    info_table.add_row("访问地址", tool.access_url or "-")
+    info_table.add_row("成功次数", str(tool.success_count))
+
+    console.print(info_table)
+    console.print()
+
+    # 配置信息
+    if tool.config:
+        console.print("[bold]配置信息：[/bold]")
+        config_table = Table(box=box.ROUNDED, border_style="dim")
+        config_table.add_column("键", style="cyan")
+        config_table.add_column("值", style="white")
+        for key, value in tool.config.items():
+            config_table.add_row(str(key), str(value))
+        console.print(config_table)
+        console.print()
+
+
+def list_all_view_menu():
+    """显示全部资源（列表视图）"""
+    console.clear()
+    show_banner()
+    show_header("全部资源列表")
 
     # 创建表格
     table = Table(box=box.ROUNDED, border_style="cyan")
@@ -262,7 +645,7 @@ def list_menu():
     console.print(f"  [dim]• 管理工具: {len(admin_tools)}[/dim]")
     console.print()
 
-    Prompt.ask("[bold cyan]按 Enter 返回主菜单[/bold cyan]")
+    Prompt.ask("[bold cyan]按 Enter 返回[/bold cyan]")
 
 
 # ============================

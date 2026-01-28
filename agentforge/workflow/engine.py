@@ -151,7 +151,7 @@ class WorkflowEngine:
 
 判断是否与"创建 AI 智能体"相关，并提取关键信息。
 
-你必须返回符合所提供 JSON Schema 的有效 JSON 格式结果。"""
+你已启用结构化输出，工作流会自动验证并返回符合 JSON Schema 的结果。"""
 
         result = await self._execute_agent_with_structured_output(
             options=options,
@@ -161,21 +161,19 @@ class WorkflowEngine:
             schema=get_intent_schema()
         )
 
+        # 严格处理：结构化输出必须存在，否则抛出异常
         if result is None:
-            # 结构化输出失败，记录错误并返回默认拒绝
-            self.logger.log_error("意图分析：无法获取有效的结构化输出")
-            intent_result = IntentAnalysisResult(
-                is_relevant=False,
-                rejection_reason="无法解析意图分析结果"
-            )
-        else:
-            intent_result = IntentAnalysisResult(**result)
-            self.logger.log_info(
-                f"意图分析结果: {intent_result.agent_type}, "
-                f"信源: {intent_result.required_sources}, "
-                f"框架: {intent_result.framework_preference}, "
-                f"置信度: {intent_result.confidence}"
-            )
+            error_msg = "意图分析失败：无法获取有效的结构化输出。智能体未返回符合 JSON Schema 的结果。"
+            self.logger.log_error(error_msg)
+            raise ValueError(error_msg)
+
+        intent_result = IntentAnalysisResult(**result)
+        self.logger.log_info(
+            f"意图分析结果: {intent_result.agent_type}, "
+            f"信源: {intent_result.required_sources}, "
+            f"框架: {intent_result.framework_preference}, "
+            f"置信度: {intent_result.confidence}"
+        )
 
         # 保存原始结果
         self.workflow_context.intent_analysis = safe_json_dumps(intent_result.__dict__, ensure_ascii=False)
@@ -211,7 +209,7 @@ class WorkflowEngine:
 2. 如果数据库没有结果，使用网络搜索查找最佳实践
 3. 返回整合后的资源配置
 
-你必须返回符合所提供 JSON Schema 的有效 JSON 格式结果。"""
+你已启用结构化输出，工作流会自动验证并返回符合 JSON Schema 的结果。"""
 
         result = await self._execute_agent_with_structured_output(
             options=options,
@@ -221,16 +219,17 @@ class WorkflowEngine:
             schema=get_resource_check_schema()
         )
 
+        # 严格处理：结构化输出必须存在，否则抛出异常
         if result is None:
-            # 结构化输出失败，使用空资源配置
-            self.logger.log_warning("资源检查：无法获取有效的结构化输出，使用空配置")
-            resource_result = ResourceCheckResult()
-        else:
-            resource_result = ResourceCheckResult(**result)
-            self.logger.log_info(
-                f"资源检查完成: {len(resource_result.sources)} 个信源, "
-                f"{len(resource_result.admin_tools)} 个管理工具"
-            )
+            error_msg = "资源检查失败：无法获取有效的结构化输出。智能体未返回符合 JSON Schema 的结果。"
+            self.logger.log_error(error_msg)
+            raise ValueError(error_msg)
+
+        resource_result = ResourceCheckResult(**result)
+        self.logger.log_info(
+            f"资源检查完成: {len(resource_result.sources)} 个信源, "
+            f"{len(resource_result.admin_tools)} 个管理工具"
+        )
 
         # 保存原始结果
         self.workflow_context.resource_check = safe_json_dumps(resource_result.__dict__, ensure_ascii=False)
@@ -282,13 +281,35 @@ class WorkflowEngine:
 3. 为每个信源生成 Dockerfile（如果需要）
 4. 生成智能体代码（FastAPI + LangChain/OpenHands）
 5. 生成 requirements.txt
+6. 生成 DEPLOYMENT.md 部署指导文档（见下方模板）
 
 ## 重要提示
 - 使用 Docker Compose v2 格式: `docker compose up -d`（无 -）
 - 智能体需要提供 HTTP API 接口: POST /api/chat
 - 请求格式: {{"payload": "用户输入"}}
 - 响应格式: {{"response": "...", "metadata": {{}}}}
-- 端口配置：直接使用常用端口（Redis: 6379, MySQL: 3306, PostgreSQL: 5432, MongoDB: 27017, Agent: 8000）"""
+- 端口配置：直接使用常用端口（Redis: 6379, MySQL: 3306, PostgreSQL: 5432, MongoDB: 27017, Agent: 8000）
+
+## DEPLOYMENT.md 模板要求
+
+在生成 docker-compose.yml 后，请根据实际生成的服务创建 DEPLOYMENT.md 文件，内容应包括：
+
+1. **项目概述**：简要描述这个智能体的用途
+2. **服务列表**：列出 docker-compose.yml 中的所有服务
+3. **快速启动**：
+   - 配置环境变量的说明
+   - 启动命令：`docker compose up -d`
+4. **智能体 API 使用**：
+   - 端点地址：http://localhost:8000/api/chat
+   - 请求示例
+5. **管理工具访问**：
+   - 根据实际生成的管理工具，列出访问地址和登录信息
+6. **常用操作**：
+   - 查看日志：`docker compose logs -f`
+   - 停止服务：`docker compose down -v`
+7. **故障排查**：常见问题和解决方案
+
+请确保 DEPLOYMENT.md 中的信息与实际生成的 docker-compose.yml 一致。"""
 
         # 资源构建阶段不需要结构化输出，因为主要是文件生成
         await self._execute_agent(
@@ -315,6 +336,13 @@ class WorkflowEngine:
                 "directory": str(agent_dir),
                 "files": [f.name for f in agent_dir.iterdir() if f.is_file()]
             }
+
+        # 检查是否生成了部署文档
+        deployment_doc = output_dir / "DEPLOYMENT.md"
+        if deployment_doc.exists():
+            self.logger.log_info(f"已生成部署指导文档: {deployment_doc}")
+        else:
+            self.logger.log_warning(f"未找到部署指导文档，请手动创建: {deployment_doc}")
 
         self.workflow_context.resource_build = {"output_dir": str(output_dir)}
         self.workflow_context.stages_completed.append(stage_name)
@@ -632,10 +660,12 @@ curl -X POST http://localhost:8000/api/chat \\
 请读取生成的文件，并将以下配置保存到数据库：
 1. 信源配置
 2. 智能体配置
-3. 管理工具配置（如果有）
+3. 管理工具配置（必须！每个信源都必须有对应的管理工具）
 4. 智能体工具配置（如果有）
 
-你必须返回符合所提供 JSON Schema 的有效 JSON 格式结果。"""
+**【重要】如果 docker-compose.yml 中没有管理工具，你必须根据信源类型补充管理工具配置！**
+
+你已启用结构化输出，工作流会自动验证并返回符合 JSON Schema 的结果。"""
 
         result = await self._execute_agent_with_structured_output(
             options=options,
@@ -645,13 +675,21 @@ curl -X POST http://localhost:8000/api/chat \\
             schema=get_save_library_schema()
         )
 
-        # 解析保存结果
+        # 严格处理：结构化输出必须存在，否则抛出异常
         if result is None:
-            self.logger.log_error("保存到资源库：无法获取有效的结构化输出")
-            save_result = SaveLibraryResult(saved=False, items=[])
-        else:
-            save_result = SaveLibraryResult(**result)
-            self.logger.log_info(f"已保存 {len(save_result.items)} 个配置到数据库")
+            error_msg = "保存到资源库失败：无法获取有效的结构化输出。智能体未返回符合 JSON Schema 的结果。"
+            self.logger.log_error(error_msg)
+            raise ValueError(error_msg)
+
+        save_result = SaveLibraryResult(**result)
+
+        # 验证保存结果
+        if not save_result.saved:
+            error_msg = f"保存到资源库失败：saved=false。智能体报告保存失败。"
+            self.logger.log_error(error_msg)
+            raise ValueError(error_msg)
+
+        self.logger.log_info(f"已保存 {len(save_result.items)} 个配置到数据库")
 
         # 保存原始结果 - 使用 safe_json_dumps 处理 datetime
         self.workflow_context.save_library = safe_json_dumps(save_result.__dict__, ensure_ascii=False)
@@ -717,21 +755,31 @@ curl -X POST http://localhost:8000/api/chat \\
         return options
 
     def _create_logging_hooks(self) -> dict:
-        """创建日志钩子"""
+        """创建日志钩子 - 改进版，分离不同类型的输出"""
+
+        # 用于跟踪当前会话/阶段的工具调用计数
+        tool_call_counter = {"count": 0}
+        text_block_counter = {"count": 0}
+
         async def pre_tool_hook(input_data: dict, tool_use_id: str, context):
-            self.logger.log_tool_call(
-                tool_name=input_data.get("tool_name", "unknown"),
-                arguments=input_data.get("tool_input", {}),
-                result=None
-            )
+            tool_name = input_data.get("tool_name", "unknown")
+            tool_call_counter["count"] += 1
+            self.logger.log_info(f"[工具调用 #{tool_call_counter['count']}] 开始: {tool_name}")
+            self.logger.log_debug(f"  输入参数: {str(input_data.get('tool_input', {}))[:300]}...")
             return {}
 
         async def post_tool_hook(input_data: dict, tool_use_id: str, context):
-            self.logger.log_tool_call(
-                tool_name=input_data.get("tool_name", "unknown"),
-                arguments=input_data.get("tool_input", {}),
-                result=input_data.get("tool_response")
-            )
+            tool_name = input_data.get("tool_name", "unknown")
+            tool_response = input_data.get("tool_response")
+            self.logger.log_info(f"[工具调用 #{tool_call_counter['count']}] 完成: {tool_name}")
+
+            # 记录工具响应
+            if tool_response:
+                response_str = str(tool_response)
+                if len(response_str) > 500:
+                    self.logger.log_debug(f"  响应: {response_str[:500]}...")
+                else:
+                    self.logger.log_debug(f"  响应: {response_str}")
             return {}
 
         return {
@@ -752,38 +800,150 @@ curl -X POST http://localhost:8000/api/chat \\
 
         返回解析后的结构化数据，如果失败返回 None
         """
-        result_text = ""
         structured_output = None
+        result_subtype = None
+        is_error = False
+
+        # 收集所有类型的消息用于调试
+        text_blocks = []
+        tool_use_blocks = []
+        all_messages = []
 
         async with ClaudeSDKClient(options=options) as client:
             await client.query(prompt)
 
             start_time = datetime.now()
 
+            message_count = 0
             async for message in client.receive_response():
-                if isinstance(message, AssistantMessage):
-                    for block in message.content:
-                        if isinstance(block, TextBlock):
-                            result_text += block.text
-                            self.logger.log_debug(f"[{agent_name}] {block.text[:100]}...")
+                message_count += 1
+                message_type = type(message).__name__
 
-                # 检查是否有结构化输出
+                # 详细记录消息类型和属性
+                self.logger.log_debug(f"[{agent_name}] 收到消息 #{message_count}: {message_type}")
+
+                all_messages.append({
+                    "type": message_type,
+                    "subtype": getattr(message, 'subtype', None),
+                    "is_error": getattr(message, 'is_error', False)
+                })
+
+                if isinstance(message, AssistantMessage):
+                    self.logger.log_debug(f"[{agent_name}] AssistantMessage - {len(message.content)} 个内容块")
+                    for block_idx, block in enumerate(message.content):
+                        block_type = type(block).__name__
+                        if isinstance(block, TextBlock):
+                            text_blocks.append(block.text)
+                            # 全量记录每个文本块（记录到原始输出文件）
+                            self.logger.log_raw_output(
+                                f"{stage}_textblock_{len(text_blocks)}",
+                                block.text,
+                                f"{agent_name}_TextBlock"
+                            )
+                            self.logger.log_debug(f"[{agent_name}]   [{block_idx}] TextBlock: {len(block.text)} 字符")
+                        elif block_type == "ToolUseBlock":
+                            tool_name = getattr(block, 'name', 'unknown')
+                            tool_input = getattr(block, 'input', {})
+                            tool_use_blocks.append({
+                                "name": tool_name,
+                                "input": str(tool_input)[:500]
+                            })
+                            self.logger.log_debug(f"[{agent_name}]   [{block_idx}] ToolUseBlock: {tool_name}")
+                            self.logger.log_raw_output(
+                                f"{stage}_tooluse_{tool_name}",
+                                str(tool_input),
+                                f"{agent_name}_ToolInput"
+                            )
+
+                # 检查 ResultMessage 的详细信息
                 if isinstance(message, ResultMessage):
+                    result_subtype = getattr(message, 'subtype', None)
+                    is_error = getattr(message, 'is_error', False)
+
+                    # 详细记录 ResultMessage 的所有属性
+                    self.logger.log_debug(
+                        f"[{agent_name}] ResultMessage - "
+                        f"subtype={result_subtype}, "
+                        f"is_error={is_error}, "
+                        f"has_structured_output={hasattr(message, 'structured_output')}"
+                    )
+
                     if hasattr(message, 'structured_output') and message.structured_output:
                         structured_output = message.structured_output
                         self.logger.log_info(f"[{agent_name}] 获取到结构化输出")
+                        # 记录完整的结构化输出到原始文件
+                        self.logger.log_raw_output(
+                            f"{stage}_structured_output",
+                            str(structured_output),
+                            f"{agent_name}_StructuredOutput"
+                        )
+                    else:
+                        self.logger.log_warning(
+                            f"[{agent_name}] ResultMessage 没有结构化输出 "
+                            f"(subtype={result_subtype}, is_error={is_error})"
+                        )
 
             # 计算耗时
             duration_ms = int((datetime.now() - start_time).total_seconds() * 1000)
 
-            # 记录 LLM 调用
+            # 汇总所有文本内容
+            full_text_output = "\n".join(text_blocks)
+
+            # 记录 LLM 调用 - 全量记录
             self.logger.log_llm_call(
                 agent_name=agent_name,
                 input_prompt=prompt,
-                output_response=result_text[:5000] if result_text else str(structured_output),
+                output_response=full_text_output if full_text_output else str(structured_output),
                 model=options.model,
                 duration_ms=duration_ms
             )
+
+            # 记录消息统计
+            self.logger.log_debug(
+                f"[{agent_name}] 总计收到 {message_count} 条消息, "
+                f"{len(text_blocks)} 个文本块, "
+                f"{len(tool_use_blocks)} 个工具调用"
+            )
+
+        # 详细记录结构化输出失败的原因
+        if structured_output is None:
+            self.logger.log_error(f"[{agent_name}] ========== 结构化输出失败诊断 ==========")
+            self.logger.log_error(f"[{agent_name}] result_subtype: {result_subtype}")
+            self.logger.log_error(f"[{agent_name}] is_error: {is_error}")
+            self.logger.log_error(f"[{agent_name}] text_blocks 数量: {len(text_blocks)}")
+            self.logger.log_error(f"[{agent_name}] tool_use_blocks 数量: {len(tool_use_blocks)}")
+
+            # 记录所有收到的消息类型
+            self.logger.log_error(f"[{agent_name}] 收到的消息序列:")
+            for i, msg in enumerate(all_messages):
+                self.logger.log_error(f"  [{i}] {msg['type']} (subtype={msg['subtype']}, is_error={msg['is_error']})")
+
+            # 记录完整的文本输出（用于分析智能体是否输出了额外内容）
+            if full_text_output:
+                self.logger.log_error(f"[{agent_name}] 智能体输出的文本内容:")
+                self.logger.log_error(f"{full_text_output}")
+            else:
+                self.logger.log_error(f"[{agent_name}] 智能体没有输出任何文本内容")
+
+            # 记录工具调用
+            if tool_use_blocks:
+                self.logger.log_error(f"[{agent_name}] 调用的工具:")
+                for tool in tool_use_blocks:
+                    self.logger.log_error(f"  - {tool['name']}: {tool['input']}")
+
+            # 根据错误类型给出建议
+            if result_subtype == "error_max_structured_output_retries":
+                self.logger.log_error(f"[{agent_name}] 失败原因: 达到最大重试次数，SDK 无法生成符合 Schema 的结构化输出")
+                self.logger.log_error(f"[{agent_name}] 可能原因:")
+                self.logger.log_error(f"  1. 智能体在完成工具调用后添加了额外的文本输出")
+                self.logger.log_error(f"  2. Schema 定义与工具返回的数据结构不匹配")
+                self.logger.log_error(f"  3. 提示词没有明确禁止智能体输出额外文本")
+            elif is_error:
+                self.logger.log_error(f"[{agent_name}] 失败原因: 消息标记为错误状态")
+            else:
+                self.logger.log_error(f"[{agent_name}] 失败原因: 未返回 structured_output 字段")
+
+            self.logger.log_error(f"[{agent_name}] ========== 诊断结束 ==========")
 
         # 返回结构化输出（如果SDK没有返回，返回None）
         return structured_output
@@ -797,29 +957,84 @@ curl -X POST http://localhost:8000/api/chat \\
     ) -> str:
         """执行智能体（不需要结构化输出的版本）"""
         result_text = ""
+        text_blocks = []
+        tool_use_blocks = []
+        all_messages = []
 
         async with ClaudeSDKClient(options=options) as client:
             await client.query(prompt)
 
             start_time = datetime.now()
 
+            message_count = 0
             async for message in client.receive_response():
+                message_count += 1
+                message_type = type(message).__name__
+
+                # 详细记录消息类型
+                self.logger.log_debug(f"[{agent_name}] 收到消息 #{message_count}: {message_type}")
+
+                all_messages.append({
+                    "type": message_type,
+                    "subtype": getattr(message, 'subtype', None),
+                    "is_error": getattr(message, 'is_error', False)
+                })
+
                 if isinstance(message, AssistantMessage):
-                    for block in message.content:
+                    self.logger.log_debug(f"[{agent_name}] AssistantMessage - {len(message.content)} 个内容块")
+                    for block_idx, block in enumerate(message.content):
+                        block_type = type(block).__name__
                         if isinstance(block, TextBlock):
-                            result_text += block.text
-                            self.logger.log_debug(f"[{agent_name}] {block.text[:100]}...")
+                            text_blocks.append(block.text)
+                            # 全量记录每个文本块
+                            self.logger.log_raw_output(
+                                f"{stage}_textblock_{len(text_blocks)}",
+                                block.text,
+                                f"{agent_name}_TextBlock"
+                            )
+                            self.logger.log_debug(f"[{agent_name}]   [{block_idx}] TextBlock: {len(block.text)} 字符")
+                        elif block_type == "ToolUseBlock":
+                            tool_name = getattr(block, 'name', 'unknown')
+                            tool_input = getattr(block, 'input', {})
+                            tool_use_blocks.append({
+                                "name": tool_name,
+                                "input": str(tool_input)[:500]
+                            })
+                            self.logger.log_debug(f"[{agent_name}]   [{block_idx}] ToolUseBlock: {tool_name}")
+                            self.logger.log_raw_output(
+                                f"{stage}_tooluse_{tool_name}",
+                                str(tool_input),
+                                f"{agent_name}_ToolInput"
+                            )
+
+                # 检查 ResultMessage
+                if isinstance(message, ResultMessage):
+                    result_subtype = getattr(message, 'subtype', None)
+                    is_error = getattr(message, 'is_error', False)
+                    self.logger.log_debug(
+                        f"[{agent_name}] ResultMessage - subtype={result_subtype}, is_error={is_error}"
+                    )
 
             # 计算耗时
             duration_ms = int((datetime.now() - start_time).total_seconds() * 1000)
 
-            # 记录 LLM 调用
+            # 汇总所有文本内容
+            result_text = "\n".join(text_blocks)
+
+            # 记录 LLM 调用 - 全量记录
             self.logger.log_llm_call(
                 agent_name=agent_name,
                 input_prompt=prompt,
-                output_response=result_text[:1000],
+                output_response=result_text if result_text else "(无文本输出)",
                 model=options.model,
                 duration_ms=duration_ms
+            )
+
+            # 记录消息统计
+            self.logger.log_debug(
+                f"[{agent_name}] 总计收到 {message_count} 条消息, "
+                f"{len(text_blocks)} 个文本块, "
+                f"{len(tool_use_blocks)} 个工具调用"
             )
 
         return result_text
