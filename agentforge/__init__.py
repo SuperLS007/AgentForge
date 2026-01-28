@@ -48,6 +48,9 @@ class Config:
     TEMPLATES_DIR = PROJECT_ROOT / "templates"
     SKILLS_DIR = PROJECT_ROOT / ".claude" / "skills"
 
+    # MCP 配置文件路径
+    MCP_JSON_PATH = PROJECT_ROOT / ".mcp.json"
+
     # Docker 配置
     CONTAINER_NETWORK = os.getenv("AGENTFORGE_CONTAINER_NETWORK", "agentforge-network")
 

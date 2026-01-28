@@ -315,12 +315,54 @@ class WorkflowLogger:
         """记录原始输出到文件（用于调试）"""
         try:
             timestamp = datetime.now().isoformat()
-            separator = f"\n{'='*80}\n"
-            entry = f"[{timestamp}] [{stage}] [{label}]\n{separator}{content}\n{separator}\n\n"
+            # 改进格式：按阶段组织，使用更清晰的分隔符
+            separator = "=" * 80
+            entry = f"\n{separator}\n[{timestamp}] 阶段: {stage} | 类型: {label}\n{separator}\n{content}\n{separator}\n\n"
             with open(self.raw_file, 'a', encoding='utf-8') as f:
                 f.write(entry)
         except Exception as e:
             print(f"写入原始输出失败: {e}", file=sys.stderr)
+
+    def format_raw_output_by_stage(self) -> str:
+        """
+        生成按阶段组织的原始输出摘要
+
+        Returns:
+            格式化的阶段输出摘要
+        """
+        lines = []
+        lines.append("\n" + "=" * 80)
+        lines.append("工作流原始输出摘要（按阶段组织）")
+        lines.append("=" * 80)
+
+        for stage in self.workflow_log.stages:
+            lines.append(f"\n{'─' * 80}")
+            lines.append(f"阶段: {stage.stage_name}")
+            lines.append(f"状态: {stage.status}")
+            lines.append(f"时间: {stage.started_at} → {stage.completed_at or '进行中'}")
+            lines.append("─" * 80)
+
+            # LLM 调用摘要
+            if stage.llm_calls:
+                lines.append(f"\n  LLM 调用 ({len(stage.llm_calls)} 次):")
+                for i, call in enumerate(stage.llm_calls, 1):
+                    lines.append(f"    [{i}] {call.agent_name} | 模型: {call.model}")
+                    if call.duration_ms:
+                        lines.append(f"        耗时: {call.duration_ms}ms")
+
+            # 工具调用摘要
+            if stage.tool_calls:
+                lines.append(f"\n  工具调用 ({len(stage.tool_calls)} 次):")
+                # 按工具名称分组
+                tool_counts = {}
+                for tc in stage.tool_calls:
+                    tool_counts[tc.tool_name] = tool_counts.get(tc.tool_name, 0) + 1
+                for tool_name, count in sorted(tool_counts.items(), key=lambda x: -x[1]):
+                    lines.append(f"    - {tool_name}: {count} 次")
+
+        lines.append("\n" + "=" * 80 + "\n")
+
+        return "\n".join(lines)
 
     def _write_log_entry(self, entry: Dict[str, Any]):
         """写入日志条目到 JSONL 文件"""

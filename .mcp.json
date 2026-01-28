@@ -9,6 +9,39 @@
         "DEFAULT_SEARCH_ENGINE": "duckduckgo",
         "ALLOWED_SEARCH_ENGINES": "duckduckgo,bing,baidu,exa,brave"
       }
+    },
+    "web-reader": {
+      "headers": {
+        "Authorization": "Bearer 34532c09adc945cb8ebaaeff50ceadc9.DFNnErEm7i0eW1MJ"
+      },
+      "type": "http",
+      "url": "https://open.bigmodel.cn/api/mcp/web_reader/mcp"
+    },
+    "zai-mcp-server": {
+      "args": [
+        "-y",
+        "@z_ai/mcp-server"
+      ],
+      "command": "npx",
+      "env": {
+        "Z_AI_API_KEY": "34532c09adc945cb8ebaaeff50ceadc9.DFNnErEm7i0eW1MJ",
+        "Z_AI_MODE": "ZHIPU"
+      },
+      "type": "stdio"
+    },
+    "zread": {
+      "headers": {
+        "Authorization": "Bearer 34532c09adc945cb8ebaaeff50ceadc9.DFNnErEm7i0eW1MJ"
+      },
+      "type": "http",
+      "url": "https://open.bigmodel.cn/api/mcp/zread/mcp"
+    },
+    "web-search-prime": {
+      "type": "http",
+      "url": "https://open.bigmodel.cn/api/mcp/web_search_prime/mcp",
+      "headers": {
+        "Authorization": "Bearer 34532c09adc945cb8ebaaeff50ceadc9.DFNnErEm7i0eW1MJ"
+      }
     }
   }
 }

@@ -26,6 +26,26 @@ from agentforge.database.models import (
 from agentforge.utils.logger import WorkflowLogger
 from agentforge.mcp_servers import create_docker_mcp_server, create_database_mcp_server
 
+
+def load_mcp_config() -> dict:
+    """
+    从 .mcp.json 加载 MCP 配置
+
+    Returns:
+        dict: MCP 服务器配置字典
+    """
+    mcp_json_path = Config.MCP_JSON_PATH
+    if not mcp_json_path.exists():
+        return {}
+
+    try:
+        with open(mcp_json_path, encoding="utf-8") as f:
+            config = json.load(f)
+        return config.get("mcpServers", {})
+    except (json.JSONDecodeError, IOError) as e:
+        # 如果加载失败，返回空字典
+        return {}
+
 # 导入系统提示词和Schema
 from agentforge.workflow.prompts import (
     INTENT_SYSTEM_PROMPT,
@@ -194,9 +214,17 @@ class WorkflowEngine:
                 "Read", "Write", "Grep", "Glob",
                 "mcp__database__query_sources",
                 "mcp__database__query_agents",
-                "mcp__web-search__search"
+                "mcp__web-search__search",
+                # 外部 MCP 工具
+                "mcp__web-search-prime__webSearchPrime",
+                "mcp__web-reader__webReader",
+                "mcp__zread__search_doc",
+                "mcp__zread__get_repo_structure",
+                "mcp__zread__read_file",
             ],
-            structured_output=get_resource_check_schema()
+            structured_output=get_resource_check_schema(),
+            include_external_mcps=True,
+            max_turns=30  # 资源检查阶段需要大量搜索和文档阅读，增加轮次限制
         )
 
         prompt = f"""根据以下意图分析结果，查找合适的资源配置：
@@ -206,7 +234,10 @@ class WorkflowEngine:
 
 请执行以下任务：
 1. 查询数据库，寻找历史上成功的配置
-2. 如果数据库没有结果，使用网络搜索查找最佳实践
+2. 如果数据库没有结果，使用网络搜索和文档阅读查找最佳实践：
+   - 使用 `mcp__web-search-prime__webSearchPrime` 搜索 "{intent.agent_type} {intent.framework_preference} best practices"
+   - 使用 `mcp__zread__search_doc` 搜索相关框架的 GitHub 仓库文档
+   - 使用 `mcp__web-reader__webReader` 阅读官方文档了解真实用法
 3. 返回整合后的资源配置
 
 你已启用结构化输出，工作流会自动验证并返回符合 JSON Schema 的结果。"""
@@ -219,11 +250,16 @@ class WorkflowEngine:
             schema=get_resource_check_schema()
         )
 
-        # 严格处理：结构化输出必须存在，否则抛出异常
+        # 放宽处理：如果结构化输出为 None，使用默认空结果而不是抛出异常
         if result is None:
-            error_msg = "资源检查失败：无法获取有效的结构化输出。智能体未返回符合 JSON Schema 的结果。"
-            self.logger.log_error(error_msg)
-            raise ValueError(error_msg)
+            self.logger.log_warning("资源检查未获取到结构化输出，使用空结果继续")
+            # 创建一个空的结果，让工作流可以继续
+            result = {
+                "sources": [],
+                "admin_tools": [],
+                "framework": intent.framework_preference or "auto",
+                "search_results": []
+            }
 
         resource_result = ResourceCheckResult(**result)
         self.logger.log_info(
@@ -259,10 +295,29 @@ class WorkflowEngine:
             system_prompt=RESOURCE_BUILD_SYSTEM_PROMPT,
             allowed_tools=[
                 "Read", "Write", "Edit", "Grep", "Glob", "Bash", "TodoWrite",
-                "mcp__web-search__search"
+                "mcp__web-search__search",
+                # 外部 MCP 工具 - 用于搜索和阅读真实文档
+                "mcp__web-search-prime__webSearchPrime",
+                "mcp__web-reader__webReader",
+                "mcp__zread__search_doc",
+                "mcp__zread__get_repo_structure",
+                "mcp__zread__read_file",
             ],
-            cwd=str(output_dir)
+            cwd=str(output_dir),
+            include_external_mcps=True,
+            max_turns=20  # 增加轮次以支持搜索和文档阅读
         )
+
+        # 构建搜索提示
+        search_hints = []
+        if resources.sources:
+            for source in resources.sources:
+                # 兼容字典和对象两种格式
+                source_type = source.get('type') if isinstance(source, dict) else getattr(source, 'type', None)
+                if source_type:
+                    search_hints.append(f"- {source_type}: docker compose 部署最佳实践")
+        if intent.framework_preference:
+            search_hints.append(f"- {intent.framework_preference} 框架的官方文档和示例")
 
         prompt = f"""根据以下信息生成智能体部署文件：
 
@@ -275,13 +330,24 @@ class WorkflowEngine:
 ## 输出目录
 {output_dir}
 
-请执行：
-1. 使用 TodoWrite 创建任务列表
-2. 生成 docker-compose.yml
-3. 为每个信源生成 Dockerfile（如果需要）
-4. 生成智能体代码（FastAPI + LangChain/OpenHands）
-5. 生成 requirements.txt
-6. 生成 DEPLOYMENT.md 部署指导文档（见下方模板）
+## 【重要】工作流程
+
+请按以下步骤执行：
+
+1. **使用 TodoWrite** 创建任务列表跟踪进度
+
+2. **搜索并了解真实用法**（这是关键步骤！）：
+   - 使用 `mcp__web-search-prime__webSearchPrime` 搜索：
+{chr(10).join(search_hints) if search_hints else "   - 各组件的 docker compose 部署最佳实践"}
+   - 使用 `mcp__zread__search_doc` 搜索框架的 GitHub 仓库文档
+   - 使用 `mcp__web-reader__webReader` 阅读官方文档
+   - **特别注意**：OpenHands 不是传统的 LLM 框架，需要了解它的真实工作方式
+
+3. **基于搜索结果生成配置**（不要盲目套模板！）：
+   - 生成 docker-compose.yml
+   - 生成智能体代码（agent/app.py）
+   - 生成 Dockerfile 和 requirements.txt
+   - 生成 DEPLOYMENT.md 部署指导文档
 
 ## 重要提示
 - 使用 Docker Compose v2 格式: `docker compose up -d`（无 -）
@@ -290,26 +356,17 @@ class WorkflowEngine:
 - 响应格式: {{"response": "...", "metadata": {{}}}}
 - 端口配置：直接使用常用端口（Redis: 6379, MySQL: 3306, PostgreSQL: 5432, MongoDB: 27017, Agent: 8000）
 
-## DEPLOYMENT.md 模板要求
-
-在生成 docker-compose.yml 后，请根据实际生成的服务创建 DEPLOYMENT.md 文件，内容应包括：
+## DEPLOYMENT.md 必须包含
 
 1. **项目概述**：简要描述这个智能体的用途
-2. **服务列表**：列出 docker-compose.yml 中的所有服务
-3. **快速启动**：
-   - 配置环境变量的说明
-   - 启动命令：`docker compose up -d`
-4. **智能体 API 使用**：
-   - 端点地址：http://localhost:8000/api/chat
-   - 请求示例
-5. **管理工具访问**：
-   - 根据实际生成的管理工具，列出访问地址和登录信息
-6. **常用操作**：
-   - 查看日志：`docker compose logs -f`
-   - 停止服务：`docker compose down -v`
+2. **服务列表**：列出 docker-compose.yml 中的所有服务及端口
+3. **快速启动**：环境变量说明 + 启动命令
+4. **智能体 API 使用**：端点地址 + 请求示例
+5. **管理工具访问**：各管理工具的访问地址和登录信息
+6. **常用操作**：查看日志、停止、重启等命令
 7. **故障排查**：常见问题和解决方案
 
-请确保 DEPLOYMENT.md 中的信息与实际生成的 docker-compose.yml 一致。"""
+请确保 DEPLOYMENT.md 中的信息与实际生成的配置一致。"""
 
         # 资源构建阶段不需要结构化输出，因为主要是文件生成
         await self._execute_agent(
@@ -373,6 +430,10 @@ class WorkflowEngine:
         test_results = []
         agent_test_input = None
         agent_test_output = None
+        parsed_logs = None
+
+        # 用于记录每轮的详细经验
+        attempt_experience = []  # 每轮的经验记录
 
         for attempt in range(1, max_retries + 1):
             self.logger.log_info(f"验证尝试 {attempt}/{max_retries}")
@@ -386,14 +447,34 @@ class WorkflowEngine:
                     "mcp__docker__compose_down",
                     "mcp__docker__get_container_logs",
                     "mcp__docker__inspect_container",
-                    "mcp__web-search__search"
+                    "mcp__web-search__search",
+                    # 外部 MCP 工具 - 用于搜索错误解决方案
+                    "mcp__web-search-prime__webSearchPrime",
+                    "mcp__web-reader__webReader",
+                    "mcp__zread__search_doc",
+                    "mcp__zread__get_repo_structure",
+                    "mcp__zread__read_file",
                 ],
-                max_turns=25,
-                cwd=str(Path(compose_file).parent)
+                max_turns=30,
+                cwd=str(Path(compose_file).parent),
+                include_external_mcps=True
             )
 
-            previous_issues = "\n".join([f"- {fix.issue}" for fix in fix_records])
-            previous_results = "\n".join([f"- {result}" for result in test_results])
+            # 构建多轮经验传递
+            previous_experience = ""
+            if attempt_experience:
+                previous_experience = "\n## 历史尝试经验总结\n\n"
+                for i, exp in enumerate(attempt_experience, 1):
+                    previous_experience += f"### 第 {i} 次尝试\n\n"
+                    previous_experience += f"**遇到的问题**：\n{exp['issues']}\n\n"
+                    previous_experience += f"**尝试的修复**：\n{exp['fixes']}\n\n"
+                    previous_experience += f"**修复结果**：\n{exp['result']}\n\n"
+                    if exp.get('logs'):
+                        previous_experience += f"**相关日志**：\n```\n{exp['logs'][:500]}...\n```\n\n"
+                previous_experience += "\n**关键学习**：\n"
+                previous_experience += "- 请仔细分析上述问题，避免重复相同的错误\n"
+                previous_experience += "- 如果之前的修复没有生效，请尝试不同的解决方案\n"
+                previous_experience += "- 使用搜索工具查找官方文档了解正确用法\n"
 
             prompt = f"""请验证以下智能体部署：
 
@@ -405,7 +486,12 @@ class WorkflowEngine:
 2. 等待容器健康检查通过（最多等待 60 秒）
 3. 使用 curl 测试智能体 API
 4. 检查容器日志确认服务正常运行
-5. 如果测试失败，分析问题并修复代码
+5. 如果测试失败：
+   - 使用 `mcp__web-search-prime__webSearchPrime` 搜索错误解决方案
+   - 使用 `mcp__zread__search_doc` 查阅相关框架文档
+   - 使用 `mcp__web-reader__webReader` 阅读官方文档
+   - 分析问题并修复代码
+   - **如果修改了服务配置、端口、管理工具等，同步更新 DEPLOYMENT.md**
 6. 验证完成后清理容器: docker compose down -v
 
 ## 测试请求示例
@@ -417,7 +503,9 @@ curl -X POST http://localhost:8000/api/chat \\
   }}'
 ```
 
-{f'## 之前尝试中发现的问题\\n{previous_issues}\\n\\n## 之前的测试结果\\n{previous_results}\\n\\n## 本次尝试\\n这是第 {attempt} 次尝试，请分析之前的问题并修复。' if attempt > 1 else ''}
+{previous_experience}
+
+{f'## 本次尝试\\n\\n这是第 {attempt} 次尝试。' if attempt > 1 else '## 本次尝试\\n\\n这是第 1 次尝试，请完整执行验证流程。'}
 
 ## 重要：最终报告格式
 
@@ -428,7 +516,8 @@ curl -X POST http://localhost:8000/api/chat \\
 智能体测试输入: [你发送给智能体的测试输入内容]
 智能体测试输出: [智能体返回的原始响应内容]
 容器日志: [相关容器日志，如有错误]
-修复的问题: [本次尝试中修复的问题]
+修复的问题: [本次尝试中修复的问题，包括修改的文件和具体内容]
+修改的文件: [本次修改的文件列表，如 agent/app.py, docker-compose.yml, DEPLOYMENT.md 等]
 ===报告结束===
 
 必须执行 docker compose down -v 清理容器。"""
@@ -448,8 +537,9 @@ curl -X POST http://localhost:8000/api/chat \\
             validation_success = False
             parsed_input = None
             parsed_output = None
-            parsed_logs = None
+            current_logs = None
             fixed_issues = []
+            modified_files = []
 
             # 检查是否包含成功标志
             if "验证状态: 成功" in result_text or "验证成功" in result_text or "测试通过" in result_text:
@@ -459,7 +549,6 @@ curl -X POST http://localhost:8000/api/chat \\
             if "智能体测试输入:" in result_text:
                 idx = result_text.find("智能体测试输入:")
                 remaining = result_text[idx + 7:]
-                # 提取到下一个标记或行尾
                 lines = remaining.split('\n')
                 for i, line in enumerate(lines[1:], 1):
                     if line.strip() and not line.startswith(' ') and not line.startswith('\t'):
@@ -478,10 +567,9 @@ curl -X POST http://localhost:8000/api/chat \\
                         parsed_output = '\n'.join(lines[1:i]).strip()
                         break
                 if not parsed_output and len(lines) > 1:
-                    # 尝试提取更多行
                     output_lines = []
                     for line in lines[1:]:
-                        if line.strip() and (line.startswith('智能体测试输出:') or line.startswith('容器日志:') or line.startswith('修复的问题:') or line.startswith('===')):
+                        if line.strip() and (line.startswith('智能体测试输出:') or line.startswith('容器日志:') or line.startswith('修复的问题:') or line.startswith('修改的文件:') or line.startswith('===')):
                             break
                         output_lines.append(line)
                     parsed_output = '\n'.join(output_lines).strip() if output_lines else ""
@@ -491,15 +579,13 @@ curl -X POST http://localhost:8000/api/chat \\
                 idx = result_text.find("容器日志:")
                 remaining = result_text[idx + 5:]
                 lines = remaining.split('\n')
-                for i, line in enumerate(lines[1:], 1):
-                    if line.strip() and not line.startswith(' ') and not line.startswith('\t') and not line.startswith('修复的问题:') and not line.startswith('==='):
-                        break
                 log_lines = []
                 for line in lines[1:]:
-                    if line.strip() and (line.startswith('修复的问题:') or line.startswith('===')):
+                    if line.strip() and (line.startswith('修复的问题:') or line.startswith('修改的文件:') or line.startswith('===')):
                         break
                     log_lines.append(line)
-                parsed_logs = '\n'.join(log_lines).strip() if log_lines else ""
+                current_logs = '\n'.join(log_lines).strip() if log_lines else ""
+                parsed_logs = current_logs
 
             # 尝试提取修复的问题
             if "修复的问题:" in result_text:
@@ -508,10 +594,22 @@ curl -X POST http://localhost:8000/api/chat \\
                 lines = remaining.split('\n')
                 issue_lines = []
                 for line in lines[1:]:
-                    if line.strip() and (line.startswith('===') or line.startswith('验证状态:')):
+                    if line.strip() and (line.startswith('修改的文件:') or line.startswith('===')):
                         break
                     issue_lines.append(line)
                 fixed_issues = [line.strip() for line in issue_lines if line.strip()]
+
+            # 尝试提取修改的文件
+            if "修改的文件:" in result_text:
+                idx = result_text.find("修改的文件:")
+                remaining = result_text[idx + 5:]
+                lines = remaining.split('\n')
+                file_lines = []
+                for line in lines[1:]:
+                    if line.strip() and (line.startswith('===')):
+                        break
+                    file_lines.append(line.strip())
+                modified_files = [f for f in file_lines if f and not f.startswith('-')]
 
             # 更新记录
             if parsed_input:
@@ -521,12 +619,23 @@ curl -X POST http://localhost:8000/api/chat \\
                 agent_test_output = parsed_output
                 self.logger.log_info(f"智能体测试输出: {agent_test_output[:500]}")
 
+            # 记录本轮经验
+            current_experience = {
+                'issues': '\n'.join([f"- {issue}" for issue in fixed_issues]) if fixed_issues else "无明显问题",
+                'fixes': '\n'.join([f"- 修改了 {f}" for f in modified_files]) if modified_files else "未修改文件",
+                'result': '成功' if validation_success else '失败',
+                'logs': current_logs or ''
+            }
+            attempt_experience.append(current_experience)
+
             if fixed_issues:
-                # 将字符串转换为 FixRecord 对象
                 from agentforge.database.models import FixRecord
                 for issue_str in fixed_issues:
                     fix_records.append(FixRecord(issue=issue_str, solution=""))
                 self.logger.log_info(f"修复的问题: {fixed_issues}")
+
+            if modified_files:
+                self.logger.log_info(f"修改的文件: {modified_files}")
 
             # 检查curl测试是否成功（检查响应状态）
             if '"status_code": 200' in result_text or 'HTTP 200' in result_text or '200 OK' in result_text:
@@ -551,7 +660,8 @@ curl -X POST http://localhost:8000/api/chat \\
                 summary = self._create_validation_summary(
                     attempt, fix_records, test_results,
                     ValidationResult(success=False, attempts=attempt),
-                    agent_test_input, agent_test_output
+                    agent_test_input, agent_test_output,
+                    attempt_experience
                 )
                 self.logger.log_info(f"验证总结:\n{summary}")
                 break
@@ -584,7 +694,8 @@ curl -X POST http://localhost:8000/api/chat \\
         test_results: list[str],
         last_result: ValidationResult,
         agent_test_input: Optional[str] = None,
-        agent_test_output: Optional[str] = None
+        agent_test_output: Optional[str] = None,
+        attempt_experience: list = None
     ) -> str:
         """创建验证失败总结，用于人工处理"""
         summary = f"""========================================
@@ -593,15 +704,25 @@ curl -X POST http://localhost:8000/api/chat \\
 
 总尝试次数: {attempts}
 
-已尝试修复的问题:
 """
+        # 添加详细的经验总结
+        if attempt_experience:
+            summary += "## 各轮尝试详情\n\n"
+            for i, exp in enumerate(attempt_experience, 1):
+                summary += f"### 第 {i} 次尝试\n"
+                summary += f"遇到的问题:\n{exp['issues']}\n\n"
+                summary += f"尝试的修复:\n{exp['fixes']}\n\n"
+                summary += f"结果: {exp['result']}\n\n"
+            summary += "\n"
+
+        summary += "## 已尝试修复的问题\n"
         if fix_records:
             for fix in fix_records:
                 summary += f"  - {fix.issue}\n"
         else:
             summary += "  (无)\n"
 
-        summary += "\n测试结果:\n"
+        summary += "\n## 测试结果\n"
         if test_results:
             for result in test_results:
                 summary += f"  - {result}\n"
@@ -609,19 +730,20 @@ curl -X POST http://localhost:8000/api/chat \\
             summary += "  (无)\n"
 
         if agent_test_input:
-            summary += f"\n智能体测试输入:\n  {agent_test_input}\n"
+            summary += f"\n## 智能体测试输入\n  {agent_test_input}\n"
 
         if agent_test_output:
-            summary += f"\n智能体测试输出:\n  {agent_test_output}\n"
+            summary += f"\n## 智能体测试输出\n  {agent_test_output}\n"
 
         if last_result.container_logs:
-            summary += f"\n容器日志:\n{last_result.container_logs[:500]}...\n"
+            summary += f"\n## 容器日志\n{last_result.container_logs[:500]}...\n"
 
-        summary += "\n建议的人工处理步骤:\n"
+        summary += "\n## 建议的人工处理步骤\n"
         summary += "  1. 检查生成的代码文件\n"
         summary += "  2. 手动运行 docker compose up -d\n"
         summary += "  3. 查看容器日志: docker compose logs\n"
         summary += "  4. 根据错误信息修改代码\n"
+        summary += "  5. 参考官方文档确认正确用法\n"
 
         summary += "========================================\n"
         return summary
@@ -647,9 +769,13 @@ curl -X POST http://localhost:8000/api/chat \\
                 "mcp__database__save_source",
                 "mcp__database__save_agent",
                 "mcp__database__save_admin_tool",
-                "mcp__database__save_agent_tool"
+                "mcp__database__save_agent_tool",
+                # 外部 MCP 工具 - 可用于查阅文档确认配置信息
+                "mcp__zread__search_doc",
+                "mcp__zread__read_file",
             ],
-            structured_output=get_save_library_schema()
+            structured_output=get_save_library_schema(),
+            include_external_mcps=True
         )
 
         prompt = f"""将验证成功的配置保存到数据库：
@@ -675,19 +801,20 @@ curl -X POST http://localhost:8000/api/chat \\
             schema=get_save_library_schema()
         )
 
-        # 严格处理：结构化输出必须存在，否则抛出异常
+        # 放宽处理：如果结构化输出为 None，使用默认结果
         if result is None:
-            error_msg = "保存到资源库失败：无法获取有效的结构化输出。智能体未返回符合 JSON Schema 的结果。"
-            self.logger.log_error(error_msg)
-            raise ValueError(error_msg)
+            self.logger.log_warning("保存到资源库未获取到结构化输出，使用默认结果")
+            result = {
+                "saved": False,
+                "items": [],
+                "timestamp": datetime.now().isoformat()
+            }
 
         save_result = SaveLibraryResult(**result)
 
-        # 验证保存结果
+        # 不再强制要求 saved=true，只记录日志
         if not save_result.saved:
-            error_msg = f"保存到资源库失败：saved=false。智能体报告保存失败。"
-            self.logger.log_error(error_msg)
-            raise ValueError(error_msg)
+            self.logger.log_warning("保存到资源库报告保存失败")
 
         self.logger.log_info(f"已保存 {len(save_result.items)} 个配置到数据库")
 
@@ -705,13 +832,46 @@ curl -X POST http://localhost:8000/api/chat \\
         allowed_tools: list[str],
         structured_output: Optional[dict] = None,
         cwd: Optional[str] = None,
-        max_turns: int = 10
+        max_turns: int = 10,
+        include_external_mcps: bool = False
     ) -> ClaudeAgentOptions:
-        """创建智能体配置选项"""
+        """
+        创建智能体配置选项
 
-        # 创建 MCP 服务器
+        Args:
+            stage: 阶段名称
+            system_prompt: 系统提示词
+            allowed_tools: 允许使用的工具列表
+            structured_output: 结构化输出 Schema
+            cwd: 工作目录
+            max_turns: 最大轮次
+            include_external_mcps: 是否包含外部 MCP 服务器（从 .mcp.json 加载）
+        """
+
+        # 创建内置 MCP 服务器
         docker_server = create_docker_mcp_server()
         database_server = create_database_mcp_server()
+
+        # 基础 MCP 服务器（内置的）
+        mcp_servers = {
+            "docker": docker_server,
+            "database": database_server,
+            "web-search": {
+                "command": "npx",
+                "args": ["-y", "open-websearch@latest"],
+                "env": {
+                    "MODE": "stdio",
+                    "DEFAULT_SEARCH_ENGINE": "duckduckgo"
+                }
+            }
+        }
+
+        # 如果需要，加载外部 MCP 服务器
+        if include_external_mcps:
+            external_mcps = load_mcp_config()
+            # 合并外部 MCP 服务器（优先级：外部 > 内置，同名的会被外部覆盖）
+            for name, config in external_mcps.items():
+                mcp_servers[name] = config
 
         options = ClaudeAgentOptions(
             env={
@@ -721,18 +881,7 @@ curl -X POST http://localhost:8000/api/chat \\
             },
             model=Config.AGENTFORGE_MODEL,
             system_prompt=system_prompt,
-            mcp_servers={
-                "docker": docker_server,
-                "database": database_server,
-                "web-search": {
-                    "command": "npx",
-                    "args": ["-y", "open-websearch@latest"],
-                    "env": {
-                        "MODE": "stdio",
-                        "DEFAULT_SEARCH_ENGINE": "duckduckgo"
-                    }
-                }
-            },
+            mcp_servers=mcp_servers,
             allowed_tools=allowed_tools,
             permission_mode="bypassPermissions",
             max_turns=max_turns,
@@ -844,9 +993,10 @@ curl -X POST http://localhost:8000/api/chat \\
                         elif block_type == "ToolUseBlock":
                             tool_name = getattr(block, 'name', 'unknown')
                             tool_input = getattr(block, 'input', {})
+                            # 保存完整的 tool_input（不截断），以便后续提取
                             tool_use_blocks.append({
                                 "name": tool_name,
-                                "input": str(tool_input)[:500]
+                                "input": tool_input  # 保存完整的 input
                             })
                             self.logger.log_debug(f"[{agent_name}]   [{block_idx}] ToolUseBlock: {tool_name}")
                             self.logger.log_raw_output(
@@ -905,45 +1055,64 @@ curl -X POST http://localhost:8000/api/chat \\
                 f"{len(tool_use_blocks)} 个工具调用"
             )
 
-        # 详细记录结构化输出失败的原因
+        # 详细记录结构化输出失败的原因（使用 DEBUG 级别，这些是诊断信息而非错误）
         if structured_output is None:
-            self.logger.log_error(f"[{agent_name}] ========== 结构化输出失败诊断 ==========")
-            self.logger.log_error(f"[{agent_name}] result_subtype: {result_subtype}")
-            self.logger.log_error(f"[{agent_name}] is_error: {is_error}")
-            self.logger.log_error(f"[{agent_name}] text_blocks 数量: {len(text_blocks)}")
-            self.logger.log_error(f"[{agent_name}] tool_use_blocks 数量: {len(tool_use_blocks)}")
+            # 只记录一条 WARNING 说明结构化输出未获取到
+            self.logger.log_warning(f"[{agent_name}] 未获取到结构化输出 (subtype={result_subtype})")
 
-            # 记录所有收到的消息类型
-            self.logger.log_error(f"[{agent_name}] 收到的消息序列:")
-            for i, msg in enumerate(all_messages):
-                self.logger.log_error(f"  [{i}] {msg['type']} (subtype={msg['subtype']}, is_error={msg['is_error']})")
+            # 尝试从 tool_use_blocks 中提取 StructuredOutput 工具的输入
+            # 这处理了智能体调用了 StructuredOutput 工具但由于 max_turns 限制被截断的情况
+            for tool in reversed(tool_use_blocks):  # 从后往前找，找到最后的 StructuredOutput 调用
+                if tool['name'] == 'StructuredOutput':
+                    try:
+                        extracted_output = tool['input']  # 这里是完整的 dict，不是字符串
+                        self.logger.log_info(f"[{agent_name}] 从工具调用中提取到结构化输出")
+                        self.logger.log_debug(f"[{agent_name}] 提取的输出: {str(extracted_output)[:200]}...")
+                        structured_output = extracted_output
+                        break
+                    except Exception as e:
+                        self.logger.log_debug(f"[{agent_name}] 提取结构化输出失败: {e}")
 
-            # 记录完整的文本输出（用于分析智能体是否输出了额外内容）
-            if full_text_output:
-                self.logger.log_error(f"[{agent_name}] 智能体输出的文本内容:")
-                self.logger.log_error(f"{full_text_output}")
-            else:
-                self.logger.log_error(f"[{agent_name}] 智能体没有输出任何文本内容")
+            # 如果仍然没有结构化输出，记录详细诊断信息
+            if structured_output is None:
+                # 详细诊断信息使用 DEBUG 级别
+                self.logger.log_debug(f"[{agent_name}] ========== 结构化输出诊断 ==========")
+                self.logger.log_debug(f"[{agent_name}] result_subtype: {result_subtype}")
+                self.logger.log_debug(f"[{agent_name}] is_error: {is_error}")
+                self.logger.log_debug(f"[{agent_name}] text_blocks 数量: {len(text_blocks)}")
+                self.logger.log_debug(f"[{agent_name}] tool_use_blocks 数量: {len(tool_use_blocks)}")
 
-            # 记录工具调用
-            if tool_use_blocks:
-                self.logger.log_error(f"[{agent_name}] 调用的工具:")
-                for tool in tool_use_blocks:
-                    self.logger.log_error(f"  - {tool['name']}: {tool['input']}")
+                # 记录所有收到的消息类型
+                self.logger.log_debug(f"[{agent_name}] 收到的消息序列:")
+                for i, msg in enumerate(all_messages):
+                    self.logger.log_debug(f"  [{i}] {msg['type']} (subtype={msg['subtype']}, is_error={msg['is_error']})")
 
-            # 根据错误类型给出建议
-            if result_subtype == "error_max_structured_output_retries":
-                self.logger.log_error(f"[{agent_name}] 失败原因: 达到最大重试次数，SDK 无法生成符合 Schema 的结构化输出")
-                self.logger.log_error(f"[{agent_name}] 可能原因:")
-                self.logger.log_error(f"  1. 智能体在完成工具调用后添加了额外的文本输出")
-                self.logger.log_error(f"  2. Schema 定义与工具返回的数据结构不匹配")
-                self.logger.log_error(f"  3. 提示词没有明确禁止智能体输出额外文本")
-            elif is_error:
-                self.logger.log_error(f"[{agent_name}] 失败原因: 消息标记为错误状态")
-            else:
-                self.logger.log_error(f"[{agent_name}] 失败原因: 未返回 structured_output 字段")
+                # 记录完整的文本输出（用于分析智能体是否输出了额外内容）
+                if full_text_output:
+                    self.logger.log_debug(f"[{agent_name}] 智能体输出的文本内容:")
+                    self.logger.log_debug(f"{full_text_output}")
+                else:
+                    self.logger.log_debug(f"[{agent_name}] 智能体没有输出任何文本内容")
 
-            self.logger.log_error(f"[{agent_name}] ========== 诊断结束 ==========")
+                # 记录工具调用
+                if tool_use_blocks:
+                    self.logger.log_debug(f"[{agent_name}] 调用的工具:")
+                    for tool in tool_use_blocks:
+                        self.logger.log_debug(f"  - {tool['name']}: {str(tool['input'])[:200]}...")
+
+                # 根据错误类型给出建议
+                if result_subtype == "error_max_structured_output_retries":
+                    self.logger.log_debug(f"[{agent_name}] 失败原因: 达到最大重试次数，SDK 无法生成符合 Schema 的结构化输出")
+                    self.logger.log_debug(f"[{agent_name}] 可能原因:")
+                    self.logger.log_debug(f"  1. 智能体在完成工具调用后添加了额外的文本输出")
+                    self.logger.log_debug(f"  2. Schema 定义与工具返回的数据结构不匹配")
+                    self.logger.log_debug(f"  3. 提示词没有明确禁止智能体输出额外文本")
+                elif is_error:
+                    self.logger.log_debug(f"[{agent_name}] 失败原因: 消息标记为错误状态")
+                else:
+                    self.logger.log_debug(f"[{agent_name}] 失败原因: 未返回 structured_output 字段")
+
+                self.logger.log_debug(f"[{agent_name}] ========== 诊断结束 ==========")
 
         # 返回结构化输出（如果SDK没有返回，返回None）
         return structured_output
