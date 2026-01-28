@@ -667,18 +667,26 @@ curl -X POST http://localhost:8000/api/chat \\
 
 {f'## 本次尝试\\n\\n这是第 {attempt} 次尝试。' if attempt > 1 else '## 本次尝试\\n\\n这是第 1 次尝试，请完整执行验证流程。'}
 
-## 重要：最终报告格式
+## 【重要】最终报告格式要求
 
-完成任务后，请按以下格式提供报告：
+**无论验证成功还是失败，必须在最后使用以下精确格式输出报告：**
 
-===验证报告===
-验证状态: [成功/失败]
+```
+===验证报告开始===
+验证状态: 成功 或 失败
 智能体测试输入: [你发送给智能体的测试输入内容]
 智能体测试输出: [智能体返回的原始响应内容]
-容器日志: [相关容器日志，如有错误]
-修复的问题: [本次尝试中修复的问题，包括修改的文件和具体内容]
-修改的文件: [本次修改的文件列表，如 agent/app.py, docker-compose.yml, DEPLOYMENT.md 等]
-===报告结束===
+容器日志: [相关容器日志摘要，如有错误]
+修复的问题: [本次尝试中发现或修复的问题列表，每行一个，格式：问题描述 - 修复方案]
+修改的文件: [本次修改的文件列表，用逗号分隔]
+===验证报告结束===
+```
+
+**注意**：
+1. 必须使用 "===验证报告开始===" 和 "===验证报告结束===" 包裹报告
+2. 必须包含 "修复的问题:" 和 "修改的文件:" 这两个字段
+3. 即使验证失败，也要报告你发现的问题
+4. 报告格式必须严格遵守，用于多轮经验传递
 
 必须执行 docker compose down -v 清理容器。"""
 
@@ -747,8 +755,29 @@ curl -X POST http://localhost:8000/api/chat \\
                 current_logs = '\n'.join(log_lines).strip() if log_lines else ""
                 parsed_logs = current_logs
 
-            # 尝试提取修复的问题
-            if "修复的问题:" in result_text:
+            # 尝试提取修复的问题（支持新旧两种格式）
+            fixed_issues = []
+            if "===验证报告" in result_text:
+                # 新格式：使用 ===验证报告开始=== 和 ===验证报告结束=== 包裹
+                report_start = result_text.find("===验证报告")
+                report_end = result_text.find("===验证报告", report_start + 10)
+                if report_end == -1:
+                    report_end = result_text.find("===报告结束", report_start)
+                if report_end > report_start:
+                    report_content = result_text[report_start:report_end + 20]
+                    # 提取修复的问题
+                    if "修复的问题:" in report_content:
+                        idx = report_content.find("修复的问题:")
+                        remaining = report_content[idx + 5:]
+                        # 找到下一个字段或结束标记
+                        for end_marker in ["修改的文件:", "===报告结束", "===验证报告"]:
+                            if end_marker in remaining:
+                                remaining = remaining[:remaining.find(end_marker)]
+                                break
+                        issue_lines = [line.strip() for line in remaining.split('\n') if line.strip() and not line.startswith('修改的文件')]
+                        fixed_issues = issue_lines
+            elif "修复的问题:" in result_text:
+                # 旧格式兼容
                 idx = result_text.find("修复的问题:")
                 remaining = result_text[idx + 5:]
                 lines = remaining.split('\n')
@@ -759,8 +788,28 @@ curl -X POST http://localhost:8000/api/chat \\
                     issue_lines.append(line)
                 fixed_issues = [line.strip() for line in issue_lines if line.strip()]
 
-            # 尝试提取修改的文件
-            if "修改的文件:" in result_text:
+            # 尝试提取修改的文件（支持新旧两种格式）
+            modified_files = []
+            if "===验证报告" in result_text:
+                report_start = result_text.find("===验证报告")
+                report_end = result_text.find("===验证报告", report_start + 10)
+                if report_end == -1:
+                    report_end = result_text.find("===报告结束", report_start)
+                if report_end > report_start:
+                    report_content = result_text[report_start:report_end + 20]
+                    if "修改的文件:" in report_content:
+                        idx = report_content.find("修改的文件:")
+                        remaining = report_content[idx + 5:]
+                        # 找到结束标记
+                        for end_marker in ["===报告结束", "===验证报告"]:
+                            if end_marker in remaining:
+                                remaining = remaining[:remaining.find(end_marker)]
+                                break
+                        # 按逗号或换行分割
+                        files = remaining.replace(',', '\n').split('\n')
+                        modified_files = [f.strip() for f in files if f.strip() and not f.startswith('===') and '验证报告' not in f]
+            elif "修改的文件:" in result_text:
+                # 旧格式兼容
                 idx = result_text.find("修改的文件:")
                 remaining = result_text[idx + 5:]
                 lines = remaining.split('\n')
@@ -930,7 +979,10 @@ curl -X POST http://localhost:8000/api/chat \\
                 "mcp__database__save_agent",
                 "mcp__database__save_admin_tool",
                 "mcp__database__save_agent_tool",
-                # 外部 MCP 工具 - 可用于查阅文档确认配置信息
+                # 外部 MCP 工具 - 用于搜索和查阅文档确认配置信息
+                "mcp__web-search__search",
+                "mcp__web-search-prime__webSearchPrime",
+                "mcp__web-reader__webReader",
                 "mcp__zread__search_doc",
                 "mcp__zread__read_file",
             ],
@@ -950,7 +1002,10 @@ curl -X POST http://localhost:8000/api/chat \\
 3. 管理工具配置（必须！每个信源都必须有对应的管理工具）
 4. 智能体工具配置（如果有）
 
-**【重要】如果 docker-compose.yml 中没有管理工具，你必须根据信源类型补充管理工具配置！**
+**如果 docker-compose.yml 中没有管理工具，请通过搜索获取管理工具信息：**
+- 搜索 "{{信源名称}} admin tool docker"
+- 搜索 "{{信源名称}} web interface"
+- 使用 `mcp__web-reader__webReader` 阅读官方文档
 
 你已启用结构化输出，工作流会自动验证并返回符合 JSON Schema 的结果。"""
 

@@ -1,7 +1,7 @@
 ---
 name: resource-build
 description: 根据资源配置生成 Dockerfile、docker-compose.yml、智能体代码和管理员工具配置
-allowed-tools: ["Read", "Write", "Edit", "TodoWrite", "Glob", "Grep", "Bash", "mcp__web-search__search"]
+allowed-tools: ["Read", "Write", "Edit", "TodoWrite", "Glob", "Grep", "Bash", "mcp__web-search__search", "mcp__web-search-prime__webSearchPrime", "mcp__web-reader__webReader", "mcp__zread__get_repo_structure", "mcp__zread__read_file"]
 model: "sonnet"
 max_rounds: 12
 ---
@@ -10,57 +10,82 @@ max_rounds: 12
 
 ## 概述
 
-根据阶段2准备的资源配置，生成所有需要的构建文件。
+根据资源配置，生成所有需要的构建文件。
 
-## 重要提醒
+**生成前先搜索了解最新用法：**
+- 搜索信源的官方部署方式
+- 搜索智能体框架的使用示例
+- 搜索管理工具的配置方法
+- 阅读官方文档获取准确信息
 
-**以下示例仅供参考！** 如果信源或框架不是示例中的类型，请使用 `mcp__web-search__search` 搜索相关信息！
+## 依赖版本选择通用原则
 
-## 指令
+### Python 库版本管理策略
 
-### 步骤 1：创建待办事项
+| 库类型 | 推荐版本策略 | 理由 | 示例 |
+|-------|-------------|------|------|
+| Web框架（FastAPI） | `>=x.y.0,<x.(y+1).0` | API稳定性，同代次内小版本兼容 | `fastapi>=0.115.0,<0.116.0` |
+| LLM框架（LangChain） | `>=x.y.0` | 频繁更新，锁定主版本即可 | `langchain-core>=0.3.0` |
+| 数据库客户端 | `>=x.y.0,<x.(y+1).0` | 协议兼容性考虑 | `redis>=5.0.0,<6.0.0` |
+| 工具库（requests） | `>=x.y.0` | 成熟稳定 | `requests>=2.31.0` |
 
-使用 TodoWrite 创建任务列表：
-```
-- 创建构建目录结构
-- 生成 docker-compose.yml
-- 为每个信源生成 Dockerfile
-- 生成管理员工具配置
-- 生成智能体 Dockerfile
-- 生成智能体代码
-- 生成 requirements.txt
-```
+**注意事项**：
+1. 使用 `>=` 而不是 `==`，避免依赖冲突
+2. 核心依赖锁定主版本，避免破坏性更新
+3. 定期检查官方文档确认最新稳定版本
+4. 对于快速演进的框架（如 LangChain），允许次版本更新
 
-### 步骤 2：创建目录结构
+### API 变化应对策略
 
-```
-build/
-├── docker-compose.yml
-├── sources/
-│   ├── <source_type>/
-│   │   └── Dockerfile
-├── admin_tools/
-│   └── <tool_name>/
-│       └── docker-compose.yml
-└── agent/
-    ├── Dockerfile
-    ├── app.py
-    ├── requirements.txt
-    └── tools/
-        └── <tool_name>.py
-```
+**识别 API 变化的信号**：
+- `ModuleNotFoundError` - 模块被移除或重命名
+- `AttributeError: module has no attribute` - 属性/方法被废弃
+- `ImportError: cannot import name` - 导入路径变化
+- 官方文档中的 "deprecated"、"removed"、"migration" 关键词
 
-### 步骤 3：生成 docker-compose.yml
+**搜索关键词模板**：
+| 场景 | 搜索关键词 |
+|-----|-----------|
+| 导入错误 | "{{库名}} {{旧导入}} new import" |
+| 属性不存在 | "{{属性名}} deprecated alternative" |
+| 版本迁移 | "{{库名}} migration v{{x}} to v{{y}}" |
+| 破坏性变更 | "{{库名}} breaking changes" |
 
-**重要**：使用新版 Docker Compose v2 命令格式（无 -）
+**验证方式**：
+1. 阅读官方 GitHub releases notes
+2. 查看官方文档的 "Migration Guide" 章节
+3. 搜索 "{{库名}} changelog" 了解变更历史
+
+## 工作流程
+
+### 步骤 1：搜索并了解最新信息
+
+**搜索信源部署方式**
+- "{{信源名称}} docker compose official"
+- "{{信源名称}} latest stable version"
+
+**搜索框架使用方式**
+- "{{框架名}} fastapi agent example"
+- "{{框架名}} integration guide"
+
+**搜索管理工具**
+- "{{信源名称}} admin tool docker"
+- "{{信源名称}} web interface"
+
+**阅读官方文档**
+使用 `mcp__web-reader__webReader` 获取官方文档内容。
+
+### 步骤 2：生成 docker-compose.yml
+
+**使用 Docker Compose v2 格式**
 - 启动：`docker compose up -d`
 - 停止：`docker compose down -v`
 
 ```yaml
+# 示例
 version: '3.8'
 
 services:
-  # 信源服务
   redis:
     image: redis:7.2-alpine
     ports:
@@ -75,7 +100,6 @@ services:
       timeout: 3s
       retries: 3
 
-  # 管理工具（必须）
   redis-insight:
     image: redis/redisinsight:latest
     ports:
@@ -85,7 +109,6 @@ services:
     networks:
       - agentforge-network
 
-  # 智能体服务
   agent:
     build: ./agent
     ports:
@@ -93,7 +116,7 @@ services:
     environment:
       - REDIS_HOST=redis
       - REDIS_PORT=6379
-      - API_BASE_URL=${API_BASE_URL}
+      - API_BASE=${API_BASE}
       - API_KEY=${API_KEY}
       - MODEL_NAME=${MODEL_NAME}
     depends_on:
@@ -110,39 +133,38 @@ networks:
     driver: bridge
 ```
 
-### 步骤 4：生成管理员工具配置（必须）
+### 步骤 2.5：Docker 构建通用原则
 
-**【重要】管理工具是必须生成的，不能省略！**
+**构建上下文理解**：
+- Dockerfile 中的 `COPY` 路径是相对于**构建上下文**（build context），不是相对于 Dockerfile 自身
+- 如果 `context: .` 且 Dockerfile 在 `agent/` 目录，则 `COPY agent/app.py .` 是正确的
 
-**常见信源的管理工具（仅作示例）**：
+**服务间依赖配置**：
+```yaml
+agent:
+  depends_on:
+    redis:
+      condition: service_healthy  # 等待健康检查通过
+  restart: unless-stopped
 
-| 信源类型 | 管理工具 | Docker 镜像 |
-|----------|----------|------------|
-| Redis | Redis Insight | `redis/redisinsight:latest` |
-| PostgreSQL | pgAdmin4 | `dpage/pgadmin4:latest` |
-| MySQL | phpMyAdmin | `phpmyadmin:latest` |
-| MongoDB | Mongo Express | `mongo-express:latest` |
-| Kafka | Kafka UI | `provectuslabs/kafka-ui:latest` |
-| RabbitMQ | Management Plugin | `rabbitmq:management` |
+redis:
+  healthcheck:
+    test: ["CMD", "redis-cli", "ping"]
+    interval: 5s
+    timeout: 3s
+    retries: 5
+```
 
-**重要**：如果信源类型不在上述列表中，使用 `mcp__zhipu-search__web_search` 搜索！
+**应用层连接重试**：
+- 应用代码启动时连接依赖服务**必须带重试机制**
+- 不能假设服务立即可用，即使健康检查通过了
+- 参考：Docker healthcheck 只检查进程存活，不检查应用就绪
 
-搜索关键词示例：
-- "mongodb web management interface docker"
-- "kafka web ui docker"
-- "rabbitmq management docker"
+### 步骤 3：生成智能体代码
 
-### 步骤 5：生成智能体代码
+**API 格式要求**
 
-**支持的框架：OpenHands 和 LangChain**
-
-如果用户指定的框架不是这两个，需要搜索相关文档：
-- "openhands docker deployment"
-- "langchain agent fastapi docker"
-
-#### API 格式要求
-
-请求格式：
+请求：
 ```json
 {
   "api_base_url": "https://...",
@@ -152,18 +174,18 @@ networks:
 }
 ```
 
-响应格式：
+响应：
 ```json
 {
   "response": "智能体的回复",
   "metadata": {
-    "agent_type": "langchain|openhands",
+    "agent_type": "langchain",
     "tools_used": ["tool1", "tool2"]
   }
 }
 ```
 
-#### LangChain 示例
+**LangChain 示例**
 
 ```python
 from fastapi import FastAPI
@@ -184,7 +206,6 @@ class ChatResponse(BaseModel):
     response: str
     metadata: dict = {}
 
-# 定义工具
 def redis_set(input: str) -> str:
     """设置 Redis 键值"""
     # 实现
@@ -207,33 +228,46 @@ async def chat(request: ChatRequest):
         api_key=request.api_key,
         model=request.model
     )
-
     agent = create_openai_tools_agent(llm, tools)
     executor = AgentExecutor(agent=agent, tools=tools)
-
     result = await executor.ainvoke({"input": request.payload})
     return ChatResponse(response=result["output"])
 ```
 
-### 步骤 6：生成 requirements.txt
+### 步骤 4：生成 requirements.txt
 
+**版本兼容性建议**：
+- 使用 `>= 版本号` 而不是 `== 精确版本`，避免依赖冲突
+- 只添加核心依赖，不要引入不必要的包
+- 参考官方文档的最新版本
+
+**推荐格式**：
 ```
-fastapi==0.109.0
-uvicorn[standard]==0.27.0
-pydantic==2.5.3
-python-dotenv==1.0.0
+# Web 框架
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+pydantic>=2.5.0
 
-# LangChain (如果使用 LangChain)
-langchain==0.1.0
-langchain-openai==0.0.2
+# LangChain 核心（按需添加）
+langchain-core>=0.3.0
+langchain-redis>=0.1.0
 
-# OpenHands (如果使用 OpenHands)
-openhands==0.0.1
+# 数据库客户端（根据需要选择）
+redis>=5.0.0
+psycopg2-binary>=2.9.0
+pymongo>=4.6.0
 
-# 数据库客户端（根据需要）
-redis==5.0.1
-psycopg2-binary==2.9.9
-pymongo==4.6.1
+# OpenAI 集成
+openai>=1.50.0
+
+# 工具
+httpx>=0.26.0
+python-dotenv>=1.0.0
+```
+
+**可选：国内镜像加速**（如果部署环境在国内，在 Dockerfile 中添加）：
+```dockerfile
+RUN pip config set global.index-url https://pypi.tuna.tsinghua.edu.cn/simple
 ```
 
 ## 输出格式
@@ -247,10 +281,10 @@ pymongo==4.6.1
 }
 ```
 
-## 注意事项
+## 必须生成的文件
 
-1. 使用 `docker compose`（无 -）而不是 `docker-compose`
-2. 所有镜像优先使用 alpine 版本
-3. 必须添加 healthcheck
-4. 智能体框架只支持 OpenHands 和 LangChain
-5. 如果示例不适用，必须搜索相关信息
+1. docker-compose.yml
+2. agent/Dockerfile
+3. agent/app.py
+4. agent/requirements.txt
+5. DEPLOYMENT.md
