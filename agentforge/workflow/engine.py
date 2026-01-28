@@ -25,6 +25,7 @@ from agentforge.database.models import (
 )
 from agentforge.utils.logger import WorkflowLogger
 from agentforge.mcp_servers import create_docker_mcp_server, create_database_mcp_server
+from agentforge.database.workflow_db import WorkflowSnapshot, get_workflow_database
 
 
 def load_mcp_config() -> dict:
@@ -87,19 +88,41 @@ class WorkflowEngine:
     阶段 5: Save Library - 保存到资源库
     """
 
-    def __init__(self, validation_mode: str = "auto"):
+    def __init__(self, validation_mode: str = "auto", resume_from: Optional[str] = None,
+                 snapshot: Optional[WorkflowSnapshot] = None, resume_stage: Optional[str] = None):
         """
         初始化工作流引擎
 
         Args:
             validation_mode: 验证模式，"auto" 自动验证，"manual" 手动验证
+            resume_from: 要恢复的工作流 ID，用于断点续传
+            snapshot: 直接传入的工作流快照（与 resume_from 二选一）
+            resume_stage: 从哪个阶段开始恢复（覆盖快照中的 current_stage）
         """
         self.validation_mode = validation_mode
+        self.resume_from = resume_from
+        self.resume_stage = resume_stage
         self.logger: Optional[WorkflowLogger] = None
         self.workflow_context: Optional[WorkflowContext] = None
+        self.snapshot: Optional[WorkflowSnapshot] = snapshot
 
-    async def run(self, user_input: str) -> WorkflowContext:
+        # 如果指定了恢复的工作流ID，加载快照
+        if resume_from and not snapshot:
+            self.snapshot = get_workflow_database().get_snapshot(resume_from)
+            if not self.snapshot:
+                raise ValueError(f"找不到工作流快照: {resume_from}")
+
+        # 如果指定了 resume_stage，更新快照的 current_stage
+        if self.snapshot and resume_stage:
+            self.snapshot.current_stage = resume_stage
+
+    async def run(self, user_input: Optional[str] = None) -> WorkflowContext:
         """运行完整工作流"""
+        # 恢复模式
+        if self.snapshot:
+            return await self._resume_workflow()
+
+        # 新建模式
         # 创建工作流 ID 和日志
         workflow_id = str(uuid.uuid4())
         self.logger = WorkflowLogger(workflow_id)
@@ -116,6 +139,7 @@ class WorkflowEngine:
             if not intent_result.is_relevant:
                 self.workflow_context.error_message = intent_result.rejection_reason
                 self.logger.end_workflow("rejected", {"reason": intent_result.rejection_reason})
+                self._save_snapshot_failed()
                 return self.workflow_context
 
             # 阶段 2: 资源检查
@@ -148,8 +172,149 @@ class WorkflowEngine:
             self.logger.log_error(f"工作流执行错误: {e}", exc_info=True)
             self.workflow_context.error_message = str(e)
             self.logger.end_workflow("error", {"error": str(e)})
+            self._save_snapshot_failed()
 
         return self.workflow_context
+
+    async def _resume_workflow(self) -> WorkflowContext:
+        """从快照恢复工作流"""
+        snapshot = self.snapshot
+
+        # 确定从哪个阶段开始恢复
+        resume_stage = self.resume_stage or snapshot.current_stage
+
+        # 根据恢复阶段，调整 stages_completed 列表
+        # 如果要从某个阶段重新开始，需要将该阶段及之后的阶段从 completed 中移除
+        stages_to_run = []
+        stage_order = ["intent_analysis", "resource_check", "resource_build", "validation", "save_library"]
+
+        # 找到 resume_stage 在阶段顺序中的位置
+        if resume_stage in stage_order:
+            resume_idx = stage_order.index(resume_stage)
+            stages_to_run = stage_order[resume_idx:]
+        else:
+            # 默认从当前阶段继续
+            stages_to_run = [resume_stage] if resume_stage else []
+
+        # 调整 stages_completed - 移除需要重新执行的阶段
+        adjusted_stages_completed = snapshot.stages_completed.copy()
+        for stage in stages_to_run:
+            if stage in adjusted_stages_completed:
+                adjusted_stages_completed.remove(stage)
+
+        # 使用原有的 workflow_id，但创建新的日志会话
+        old_workflow_id = snapshot.workflow_id
+        self.logger = WorkflowLogger(old_workflow_id)
+        self.workflow_context = WorkflowContext(
+            workflow_id=old_workflow_id,
+            user_input=snapshot.user_input,
+            stages_completed=adjusted_stages_completed,
+            current_stage=resume_stage,
+            stages_failed=[]
+        )
+
+        self.logger.start_workflow(f"[断点续传 从 '{resume_stage}'] {snapshot.user_input}")
+
+        try:
+            # 阶段 1: 意图分析
+            if "intent_analysis" in stages_to_run or not snapshot.intent_analysis:
+                intent_result = await self._stage_intent_analysis()
+            else:
+                from agentforge.database.models import IntentAnalysisResult
+                intent_result = IntentAnalysisResult(**snapshot.intent_analysis)
+
+            if not intent_result.is_relevant:
+                self.workflow_context.error_message = intent_result.rejection_reason
+                self.logger.end_workflow("rejected", {"reason": intent_result.rejection_reason})
+                self._save_snapshot_failed()
+                return self.workflow_context
+
+            # 阶段 2: 资源检查
+            if "resource_check" in stages_to_run or not snapshot.resource_check:
+                resource_result = await self._stage_resource_check(intent_result)
+            else:
+                from agentforge.database.models import ResourceCheckResult
+                resource_result = ResourceCheckResult(**snapshot.resource_check)
+
+            # 阶段 3: 资源构建
+            if "resource_build" in stages_to_run or not snapshot.resource_build:
+                build_result = await self._stage_resource_build(intent_result, resource_result)
+            else:
+                from agentforge.database.models import BuildResult
+                build_result = BuildResult(**snapshot.resource_build)
+
+            # 阶段 4: 验证
+            if "validation" in stages_to_run or not snapshot.validation:
+                validation_result = await self._stage_validation(build_result)
+            else:
+                from agentforge.database.models import ValidationResult
+                validation_result = ValidationResult(**snapshot.validation)
+
+            # 阶段 5: 保存到资源库
+            if validation_result.success:
+                if "save_library" in stages_to_run or "save_library" not in snapshot.stages_completed:
+                    await self._stage_save_library(
+                        intent_result,
+                        resource_result,
+                        build_result,
+                        validation_result
+                    )
+                self.logger.end_workflow("success", {
+                    "agent_name": build_result.agent_built.get("name") if build_result.agent_built else None,
+                    "resumed": True,
+                    "resumed_from": resume_stage
+                })
+            else:
+                self.logger.end_workflow("failed", {
+                    "reason": validation_result.test_results,
+                    "attempts": validation_result.attempts,
+                    "resumed": True,
+                    "resumed_from": resume_stage
+                })
+
+        except Exception as e:
+            self.logger.log_error(f"工作流执行错误: {e}", exc_info=True)
+            self.workflow_context.error_message = str(e)
+            self.logger.end_workflow("error", {"error": str(e), "resumed": True})
+            self._save_snapshot_failed()
+
+        return self.workflow_context
+
+    def _get_next_stage(self, current_stage: str) -> str:
+        """获取下一个要执行的阶段"""
+        stage_order = [
+            "intent_analysis",
+            "resource_check",
+            "resource_build",
+            "validation",
+            "save_library"
+        ]
+        try:
+            idx = stage_order.index(current_stage)
+            return stage_order[idx + 1]
+        except (ValueError, IndexError):
+            return stage_order[0]
+
+    def _save_snapshot_failed(self):
+        """保存失败的工作流快照"""
+        if not self.workflow_context:
+            return
+
+        snapshot = WorkflowSnapshot(
+            workflow_id=self.workflow_context.workflow_id,
+            user_input=self.workflow_context.user_input,
+            current_stage=self.workflow_context.current_stage,
+            stages_completed=self.workflow_context.stages_completed,
+            stages_failed=self.workflow_context.stages_failed,
+            error_message=self.workflow_context.error_message,
+            intent_analysis=json.loads(self.workflow_context.intent_analysis) if self.workflow_context.intent_analysis else None,
+            resource_check=json.loads(self.workflow_context.resource_check) if self.workflow_context.resource_check else None,
+            resource_build=json.loads(self.workflow_context.resource_build) if self.workflow_context.resource_build else None,
+            validation=json.loads(self.workflow_context.validation) if self.workflow_context.validation else None,
+            output_directory=json.loads(self.workflow_context.resource_build).get("output_dir") if self.workflow_context.resource_build else None
+        )
+
+        get_workflow_database().save_snapshot(snapshot)
 
     async def _stage_intent_analysis(self) -> IntentAnalysisResult:
         """阶段 1: 意图分析"""
@@ -250,16 +415,11 @@ class WorkflowEngine:
             schema=get_resource_check_schema()
         )
 
-        # 放宽处理：如果结构化输出为 None，使用默认空结果而不是抛出异常
+        # 严格处理：结构化输出必须存在，否则抛出异常
         if result is None:
-            self.logger.log_warning("资源检查未获取到结构化输出，使用空结果继续")
-            # 创建一个空的结果，让工作流可以继续
-            result = {
-                "sources": [],
-                "admin_tools": [],
-                "framework": intent.framework_preference or "auto",
-                "search_results": []
-            }
+            error_msg = "资源检查失败：无法获取有效的结构化输出。智能体未返回符合 JSON Schema 的结果。"
+            self.logger.log_error(error_msg)
+            raise ValueError(error_msg)
 
         resource_result = ResourceCheckResult(**result)
         self.logger.log_info(
@@ -305,7 +465,7 @@ class WorkflowEngine:
             ],
             cwd=str(output_dir),
             include_external_mcps=True,
-            max_turns=20  # 增加轮次以支持搜索和文档阅读
+            max_turns=30  # 统一设置 max_turns=30
         )
 
         # 构建搜索提示
@@ -775,7 +935,8 @@ curl -X POST http://localhost:8000/api/chat \\
                 "mcp__zread__read_file",
             ],
             structured_output=get_save_library_schema(),
-            include_external_mcps=True
+            include_external_mcps=True,
+            max_turns=30  # save_library 阶段需要多次文件读取和工具调用
         )
 
         prompt = f"""将验证成功的配置保存到数据库：
@@ -801,20 +962,13 @@ curl -X POST http://localhost:8000/api/chat \\
             schema=get_save_library_schema()
         )
 
-        # 放宽处理：如果结构化输出为 None，使用默认结果
+        # 严格处理：结构化输出必须存在，否则抛出异常
         if result is None:
-            self.logger.log_warning("保存到资源库未获取到结构化输出，使用默认结果")
-            result = {
-                "saved": False,
-                "items": [],
-                "timestamp": datetime.now().isoformat()
-            }
+            error_msg = "保存到资源库失败：无法获取有效的结构化输出。智能体未返回符合 JSON Schema 的结果。"
+            self.logger.log_error(error_msg)
+            raise ValueError(error_msg)
 
         save_result = SaveLibraryResult(**result)
-
-        # 不再强制要求 saved=true，只记录日志
-        if not save_result.saved:
-            self.logger.log_warning("保存到资源库报告保存失败")
 
         self.logger.log_info(f"已保存 {len(save_result.items)} 个配置到数据库")
 
@@ -832,7 +986,7 @@ curl -X POST http://localhost:8000/api/chat \\
         allowed_tools: list[str],
         structured_output: Optional[dict] = None,
         cwd: Optional[str] = None,
-        max_turns: int = 10,
+        max_turns: int = 30,
         include_external_mcps: bool = False
     ) -> ClaudeAgentOptions:
         """

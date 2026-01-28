@@ -21,6 +21,7 @@ from agentforge import Config
 from agentforge.workflow.engine import WorkflowEngine
 from agentforge.database.database import DatabaseFactory
 from agentforge.database.models import Source, Agent, AdminTool
+from agentforge.database.workflow_db import get_workflow_database, WorkflowSnapshot
 
 
 console = Console()
@@ -86,8 +87,9 @@ def main_menu():
     """主菜单"""
     menu_options = [
         ("1", "[green]create[/green]", "创建新的智能体"),
-        ("2", "[blue]list[/blue]", "查看资源数据库"),
-        ("3", "[red]purge[/red]", "清除资源库"),
+        ("2", "[yellow]resume[/yellow]", "断点续传（恢复失败的任务）"),
+        ("3", "[blue]list[/blue]", "查看资源数据库"),
+        ("4", "[red]purge[/red]", "清除资源库"),
         ("0", "[dim]exit[/dim]", "退出程序"),
     ]
 
@@ -108,7 +110,7 @@ def main_menu():
 
         choice = Prompt.ask(
             "[bold yellow]请选择操作[/bold yellow]",
-            choices=["0", "1", "2", "3", "create", "list", "purge", "exit"],
+            choices=["0", "1", "2", "3", "4", "create", "resume", "list", "purge", "exit"],
             default="exit"
         ).lower()
 
@@ -117,9 +119,11 @@ def main_menu():
             sys.exit(0)
         elif choice in ["1", "create"]:
             create_menu()
-        elif choice in ["2", "list"]:
+        elif choice in ["2", "resume"]:
+            resume_menu()
+        elif choice in ["3", "list"]:
             list_menu()
-        elif choice in ["3", "purge"]:
+        elif choice in ["4", "purge"]:
             purge_menu()
 
 
@@ -358,12 +362,17 @@ def show_source_detail(source):
     # 环境变量
     if source.config.environment:
         console.print("[bold]环境变量：[/bold]")
-        env_table = Table(box=box.ROUNDED, border_style="dim")
-        env_table.add_column("变量名", style="cyan")
-        env_table.add_column("值", style="white")
-        for key, value in source.config.environment.items():
-            env_table.add_row(key, str(value)[:50])
-        console.print(env_table)
+        # 处理 environment 可能是字符串或字典的情况
+        if isinstance(source.config.environment, dict):
+            env_table = Table(box=box.ROUNDED, border_style="dim")
+            env_table.add_column("变量名", style="cyan")
+            env_table.add_column("值", style="white")
+            for key, value in source.config.environment.items():
+                env_table.add_row(key, str(value)[:50])
+            console.print(env_table)
+        else:
+            # 字符串格式，直接显示
+            console.print(f"  [dim]{source.config.environment}[/dim]")
         console.print()
 
     # 修复记录
@@ -382,7 +391,14 @@ def show_source_detail(source):
 
     # 标签
     if source.tags:
-        console.print(f"[bold]标签：[/bold] {', '.join(source.tags)}")
+        # 处理 tags 可能是字符串或列表的情况
+        if isinstance(source.tags, str):
+            # 字符串格式，按逗号分割
+            tags_str = source.tags.strip()
+            console.print(f"[bold]标签：[/bold] {tags_str}")
+        elif isinstance(source.tags, list):
+            # 列表格式，用逗号连接
+            console.print(f"[bold]标签：[/bold] {', '.join(source.tags)}")
         console.print()
 
 
@@ -480,7 +496,17 @@ def show_agent_detail(agent):
 
     # 依赖
     if agent.config.dependencies:
-        console.print(f"[bold]依赖库：[/bold] {', '.join(agent.config.dependencies)}\n")
+        # 处理 dependencies 可能是字符串或列表的情况
+        if isinstance(agent.config.dependencies, str):
+            # 字符串格式，按换行符分割并显示
+            deps = agent.config.dependencies.strip()
+            console.print(f"[bold]依赖库：[/bold]")
+            for line in deps.split('\n'):
+                console.print(f"  [dim]- {line}[/dim]")
+        elif isinstance(agent.config.dependencies, list):
+            # 列表格式，用逗号连接
+            console.print(f"[bold]依赖库：[/bold] {', '.join(agent.config.dependencies)}\n")
+        console.print()
 
     # 修复记录
     if agent.fixes_applied:
@@ -650,6 +676,179 @@ def list_all_view_menu():
 
 
 # ============================
+# Resume 菜单（断点续传）
+# ============================
+
+def resume_menu():
+    """断点续传菜单"""
+    console.clear()
+    show_banner()
+    show_header("断点续传")
+
+    workflow_db = get_workflow_database()
+    snapshots = workflow_db.list_snapshots(limit=50)
+
+    # 筛选出失败或未完成的工作流
+    failed_snapshots = [s for s in snapshots if s.stages_failed or (
+        s.current_stage not in s.stages_completed and s.current_stage != "completed"
+    )]
+
+    if not failed_snapshots:
+        console.print("\n[dim]没有需要恢复的失败任务。[/dim]\n")
+        Prompt.ask("[bold cyan]按 Enter 返回主菜单[/bold cyan]")
+        return
+
+    # 显示失败的工作流列表
+    console.print(f"\n[bold yellow]找到 {len(failed_snapshots)} 个失败或未完成的任务：[/bold yellow]\n")
+
+    table = Table(box=box.ROUNDED, border_style="yellow")
+    table.add_column("序号", style="bold cyan", width=6)
+    table.add_column("工作流 ID", style="dim white")
+    table.add_column("用户输入", style="green")
+    table.add_column("失败阶段", style="red")
+    table.add_column("已完成的阶段", style="blue")
+    table.add_column("时间", style="dim")
+
+    for i, snapshot in enumerate(failed_snapshots[:10], 1):  # 最多显示10个
+        user_input_short = snapshot.user_input[:40] + "..." if len(snapshot.user_input) > 40 else snapshot.user_input
+        failed_stage = snapshot.stages_failed[0] if snapshot.stages_failed else snapshot.current_stage
+        completed = ", ".join(snapshot.stages_completed) if snapshot.stages_completed else "-"
+        time_str = snapshot.updated_at.strftime("%m-%d %H:%M") if snapshot.updated_at else "-"
+
+        table.add_row(str(i), snapshot.workflow_id[:8] + "...", user_input_short, failed_stage, completed, time_str)
+
+    console.print(table)
+    console.print()
+
+    if len(failed_snapshots) > 10:
+        console.print(f"[dim]...还有 {len(failed_snapshots) - 10} 个任务未显示[/dim]\n")
+
+    # 操作选项
+    console.print("[bold yellow]操作选项：[/bold yellow]")
+    console.print("  [cyan]1-n[/cyan]     - 从该阶段继续执行")
+    console.print("  [dim]0[/dim]       - 返回主菜单")
+    console.print()
+
+    choice = Prompt.ask("[bold yellow]请选择要恢复的任务[/bold yellow]", default="0")
+
+    if choice == "0":
+        return
+
+    try:
+        idx = int(choice) - 1
+        if 0 <= idx < min(len(failed_snapshots), 10):
+            snapshot = failed_snapshots[idx]
+            resume_workflow(snapshot)
+        else:
+            show_warning("序号超出范围")
+            Prompt.ask("\n按 Enter 继续")
+    except ValueError:
+        show_warning("无效的输入")
+        Prompt.ask("\n按 Enter 继续")
+
+
+def resume_workflow(snapshot: WorkflowSnapshot):
+    """从快照恢复工作流执行"""
+    console.clear()
+    show_banner()
+    show_header("断点续传执行")
+
+    # 显示工作流详情
+    console.print(f"\n[bold]工作流 ID:[/bold] {snapshot.workflow_id}")
+    console.print(f"[bold]用户输入:[/bold] {snapshot.user_input}")
+    console.print(f"[bold]当前阶段:[/bold] {snapshot.current_stage}")
+    console.print(f"[bold]已完成阶段:[/bold] {', '.join(snapshot.stages_completed)}")
+    if snapshot.stages_failed:
+        console.print(f"[bold]失败阶段:[/bold] {', '.join(snapshot.stages_failed)}")
+    if snapshot.error_message:
+        console.print(f"[bold red]错误信息:[/bold red] {snapshot.error_message}")
+    console.print()
+
+    # 选择从哪个阶段继续
+    console.print("[bold yellow]请选择从哪个阶段继续：[/bold yellow]")
+    console.print("  [yellow]1[/yellow] - 从当前失败阶段重试")
+    console.print("  [yellow]2[/yellow] - 从上一个成功阶段重新开始")
+
+    resume_choice = Prompt.ask("\n[bold yellow]请选择[/bold yellow]", choices=["1", "2"], default="1")
+
+    # 确定恢复阶段
+    if resume_choice == "1":
+        # 从当前阶段继续（保留已完成的数据）
+        resume_from = snapshot.current_stage
+    else:
+        # 从上一个成功阶段重新开始
+        if snapshot.stages_completed:
+            resume_from = snapshot.stages_completed[-1]
+        else:
+            resume_from = "intent_analysis"
+
+    console.print(f"\n[cyan]将从阶段 '{resume_from}' 继续执行...[/cyan]\n")
+
+    # 选择验证模式
+    console.print("[bold cyan]验证模式：[/bold cyan]")
+    console.print("  [green]1. auto[/green]    - 自动验证（推荐）")
+    console.print("  [yellow]2. manual[/yellow] - 手动验证")
+
+    validation_choice = Prompt.ask(
+        "\n[bold yellow]请选择验证模式[/bold yellow]",
+        choices=["1", "2", "auto", "manual"],
+        default="auto"
+    ).lower()
+
+    validation_mode = "auto" if validation_choice in ["1", "auto"] else "manual"
+
+    # 运行工作流
+    console.print("\n[bold cyan]正在恢复执行...[/bold cyan]\n")
+
+    try:
+        with console.status("[bold yellow]正在处理中...[/bold yellow]") as status:
+            engine = WorkflowEngine(
+                validation_mode=validation_mode,
+                snapshot=snapshot,
+                resume_stage=resume_from
+            )
+            context = asyncio.run(engine.run())
+
+        # 显示结果
+        console.clear()
+        show_banner()
+        show_header("执行结果")
+
+        if context.error_message:
+            show_error("恢复失败")
+            console.print(f"\n[red]错误: {context.error_message}[/red]\n")
+        elif context.stages_completed and "intent_analysis" in context.stages_completed:
+            show_success("恢复成功")
+            console.print(f"\n[bold]工作流 ID:[/bold] {context.workflow_id}")
+            console.print(f"[bold]完成的阶段:[/bold] {', '.join(context.stages_completed)}\n")
+
+            # 显示输出目录
+            if context.resource_build:
+                import json
+                build_data = json.loads(context.resource_build) if isinstance(context.resource_build, str) else context.resource_build
+                if "output_dir" in build_data:
+                    console.print(f"[bold]输出目录:[/bold] {build_data['output_dir']}")
+        else:
+            show_warning("已拒绝")
+            if context.intent_analysis:
+                import json
+                intent_data = json.loads(context.intent_analysis) if isinstance(context.intent_analysis, str) else context.intent_analysis
+                if intent_data.get("rejection_reason"):
+                    console.print(f"\n[yellow]原因: {intent_data['rejection_reason']}[/yellow]")
+
+        console.print(f"\n[dim]日志文件: {Config.LOGS_DIR / (context.workflow_id + '.log')}[/dim]\n")
+
+    except Exception as e:
+        console.clear()
+        show_banner()
+        show_header("执行结果")
+        show_error(f"执行异常: {e}")
+        console.print(f"\n[dim]请查看日志文件获取详细信息[/dim]\n")
+
+    Prompt.ask("[bold cyan]按 Enter 返回主菜单[/bold cyan]")
+
+
+# ============================
 # Purge 菜单
 # ============================
 
@@ -664,15 +863,18 @@ def purge_menu():
         source_db = DatabaseFactory.get_source_database()
         agent_db = DatabaseFactory.get_agent_database()
         admin_tool_db = DatabaseFactory.get_admin_tool_database()
+        workflow_db = get_workflow_database()
 
         source_count = len(source_db.list_all())
         agent_count = len(agent_db.list_all())
         admin_tool_count = len(admin_tool_db.list_all())
+        workflow_snapshots = len(workflow_db.list_snapshots(limit=1000))
 
         console.print("\n[bold]当前资源统计：[/bold]\n")
         console.print(f"  📦 信源: [cyan]{source_count}[/cyan] 条")
         console.print(f"  🤖 智能体: [cyan]{agent_count}[/cyan] 条")
         console.print(f"  🔧 管理工具: [cyan]{admin_tool_count}[/cyan] 条")
+        console.print(f"  📋 工作流快照: [cyan]{workflow_snapshots}[/cyan] 条")
         console.print()
 
         table = Table(show_header=False, box=box.ROUNDED, border_style="red")
@@ -682,7 +884,8 @@ def purge_menu():
         table.add_row("1", "清除 📦 信源")
         table.add_row("2", "清除 🤖 智能体")
         table.add_row("3", "清除 🔧 管理工具")
-        table.add_row("4", "清除 [bold red]全部[/bold red]")
+        table.add_row("4", "清除 📋 工作流快照")
+        table.add_row("5", "清除 [bold red]全部[/bold red]")
         table.add_row("0", "← 返回主菜单")
 
         console.print(table)
@@ -690,7 +893,7 @@ def purge_menu():
 
         choice = Prompt.ask(
             "[bold yellow]请选择要清除的资源类型[/bold yellow]",
-            choices=["0", "1", "2", "3", "4"],
+            choices=["0", "1", "2", "3", "4", "5"],
             default="0"
         )
 
@@ -715,6 +918,8 @@ def purge_menu():
             else:
                 purge_admin_tools_menu(admin_tool_db)
         elif choice == "4":
+            purge_workflow_snapshots_menu(workflow_db)
+        elif choice == "5":
             total_count = source_count + agent_count + admin_tool_count
             if total_count == 0:
                 show_warning("所有数据库均为空，无需清除")
@@ -903,6 +1108,78 @@ def purge_admin_tools_menu(admin_tool_db):
                     if Confirm.ask(f"\n[bold red]确定要删除管理工具 '{tool.name}' 吗？[/bold red]", default=False):
                         admin_tool_db.delete(tool.id)
                         show_success(f"已删除管理工具 '{tool.name}'")
+                        Prompt.ask("\n按 Enter 继续")
+                        return
+                else:
+                    show_warning("序号超出范围")
+                    Prompt.ask("\n按 Enter 继续")
+            except ValueError:
+                show_warning("无效的输入")
+                Prompt.ask("\n按 Enter 继续")
+
+
+def purge_workflow_snapshots_menu(workflow_db):
+    """清除工作流快照子菜单"""
+    while True:
+        console.clear()
+        show_banner()
+        show_header("清除工作流快照")
+
+        snapshots = workflow_db.list_snapshots(limit=100)
+
+        if not snapshots:
+            show_warning("工作流快照数据库为空")
+            Prompt.ask("\n按 Enter 返回")
+            return
+
+        # 显示快照列表
+        table = Table(box=box.ROUNDED, border_style="cyan")
+        table.add_column("序号", style="bold cyan", width=6)
+        table.add_column("工作流 ID", style="dim white")
+        table.add_column("用户输入", style="green")
+        table.add_column("当前阶段", style="yellow")
+        table.add_column("状态", style="blue")
+        table.add_column("时间", style="dim")
+
+        for i, s in enumerate(snapshots[:20], 1):  # 最多显示20个
+            user_input_short = s.user_input[:30] + "..." if len(s.user_input) > 30 else s.user_input
+            status = "失败" if s.stages_failed else "完成" if not s.stages_failed and s.current_stage == "completed" else "进行中"
+            time_str = s.updated_at.strftime("%m-%d %H:%M") if s.updated_at else "-"
+
+            table.add_row(str(i), s.workflow_id[:8] + "...", user_input_short, s.current_stage, status, time_str)
+
+        console.print(table)
+
+        if len(snapshots) > 20:
+            console.print(f"[dim]...还有 {len(snapshots) - 20} 个快照未显示[/dim]")
+
+        console.print(f"\n[bold]共 {len(snapshots)} 个快照[/bold]\n")
+
+        # 操作选项
+        console.print("[bold yellow]操作选项：[/bold yellow]")
+        console.print("  [red]1-n[/red]     - 删除指定序号的快照")
+        console.print("  [red]all[/red]     - 删除全部快照")
+        console.print("  [dim]0[/dim]       - 返回上一级")
+        console.print()
+
+        choice = Prompt.ask("[bold yellow]请选择[/bold yellow]", default="0").lower()
+
+        if choice == "0":
+            return
+        elif choice == "all":
+            if Confirm.ask(f"\n[bold red]确定要删除全部 {len(snapshots)} 个快照吗？[/bold red]", default=False):
+                count = workflow_db.purge()
+                show_success(f"已清除 {count} 个工作流快照")
+                Prompt.ask("\n按 Enter 继续")
+                return
+        else:
+            try:
+                idx = int(choice) - 1
+                if 0 <= idx < min(len(snapshots), 20):
+                    snapshot = snapshots[idx]
+                    if Confirm.ask(f"\n[bold red]确定要删除快照 '{snapshot.workflow_id[:8]}...' 吗？[/bold red]", default=False):
+                        workflow_db.delete_snapshot(snapshot.workflow_id)
+                        show_success(f"已删除快照 '{snapshot.workflow_id[:8]}...'")
                         Prompt.ask("\n按 Enter 继续")
                         return
                 else:

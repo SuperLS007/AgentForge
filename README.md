@@ -15,6 +15,7 @@
 - **增强日志**：完整记录执行过程，支持深度调试
 - **MCP 集成**：使用 Model Context Protocol 扩展能力
 - **修复记录**：自动记录验证阶段的修复过程，持续优化
+- **断点续传**：工作流失败后可从任意阶段恢复执行，无需从头开始
 
 ## 快速开始
 
@@ -66,8 +67,9 @@ python -m agentforge.cli
 | 命令 | 说明 |
 |------|------|
 | `create` / `1` | 创建新的智能体 |
-| `list` / `2` | 查看资源数据库 |
-| `purge` / `3` | 清除资源库 |
+| `resume` / `2` | 断点续传（恢复失败的任务） |
+| `list` / `3` | 查看资源数据库 |
+| `purge` / `4` | 清除资源库 |
 | `exit` / `0` | 退出程序 |
 
 #### Create - 创建智能体
@@ -82,6 +84,23 @@ python -m agentforge.cli
 - `auto` - 自动验证（推荐）
 - `manual` - 手动验证
 
+#### Resume - 断点续传
+
+当工作流在某个阶段失败时，可以使用断点续传功能从失败的阶段继续执行，无需从头开始：
+
+```
+请选择要恢复的任务: 1
+请选择从哪个阶段继续:
+  1 - 从当前失败阶段重试
+  2 - 从上一个成功阶段重新开始
+```
+
+断点续传支持：
+- 查看失败的工作流列表（最多显示 10 个）
+- 查看每个失败任务的详细信息（工作流 ID、用户输入、失败阶段、错误信息）
+- 选择从任意阶段重新开始
+- 保留已完成阶段的数据，只重新执行指定阶段及之后的阶段
+
 #### List - 查看资源库
 
 三级菜单系统，支持：
@@ -93,10 +112,13 @@ python -m agentforge.cli
 #### Purge - 清除资源库
 
 多级菜单系统，支持：
-1. 选择资源类型
-2. 查看该类型下的所有资源
-3. 选择具体资源删除或全部删除
-4. 每级菜单都可以返回上一级
+1. **清除信源** - 删除历史信源配置
+2. **清除智能体** - 删除历史智能体配置
+3. **清除管理工具** - 删除历史管理工具配置
+4. **清除工作流快照** - 删除断点续传的快照记录
+5. **清除全部** - 清空所有资源数据库
+
+每级菜单都可以返回上一级。
 
 ## 部署生成的智能体
 
@@ -190,7 +212,8 @@ AgentForge/
 │   │   └── __init__.py
 │   ├── database/              # 数据库模块
 │   │   ├── models.py          # 数据模型
-│   │   └── database.py        # 数据库操作 (DatabaseFactory)
+│   │   ├── database.py        # 数据库操作 (DatabaseFactory)
+│   │   └── workflow_db.py     # 工作流快照数据库（断点续传）
 │   ├── mcp_servers/           # MCP 服务器
 │   │   ├── __init__.py
 │   │   ├── docker_tools.py    # Docker MCP 工具
@@ -213,7 +236,8 @@ AgentForge/
 │   ├── databases/             # SQLite 数据库目录
 │   │   ├── sources.db         # 信源配置数据库
 │   │   ├── agents.db          # 智能体配置数据库
-│   │   └── admin_tools.db     # 管理工具配置数据库
+│   │   ├── admin_tools.db     # 管理工具配置数据库
+│   │   └── workflows.db       # 工作流快照数据库（断点续传）
 │   ├── logs/                  # 工作流日志
 │   │   └── wf_<timestamp>_<id>/  # 每次运行的日志
 │   └── output/                # 构建输出目录
@@ -283,6 +307,135 @@ AgentForge 会记录验证阶段的修复过程，包括：
 - **Docker & Docker Compose**：容器化部署
 - **SQLite**：本地配置存储
 - **Rich**：美化 CLI 界面
+
+## 日志和调试
+
+### 日志文件结构
+
+每次运行会在 `data/logs/` 目录下创建一个独立的日志文件夹：
+
+```
+data/logs/wf_<timestamp>_<id>/
+├── workflow.log        # 标准日志文件（按时间顺序）
+├── workflow.jsonl      # JSON Lines 格式日志（便于程序解析）
+├── workflow_full.json  # 完整工作流日志（包含所有阶段数据）
+└── raw_output.txt      # 原始输出（按阶段组织，方便调试）
+```
+
+### 日志内容
+
+- **工作流级别**：开始/结束时间、状态、用户输入
+- **阶段级别**：每个阶段的输入输出、LLM 调用次数、工具调用次数
+- **LLM 调用**：模型名称、输入/输出 tokens、耗时
+- **工具调用**：工具名称、参数、结果、错误信息
+
+### 查看日志
+
+```bash
+# 查看最新工作流日志
+ls -lt data/logs/wf_* | head -1
+
+# 查看完整工作流数据
+cat data/logs/wf_<timestamp>_<id>/workflow_full.json | jq
+
+# 查看按阶段组织的原始输出
+cat data/logs/wf_<timestamp>_<id>/raw_output.txt
+```
+
+## 故障排查
+
+### 常见问题
+
+#### error_max_turns - 轮次限制错误
+
+**现象**：某个阶段失败，日志中显示 `error_max_turns` 错误
+
+**原因**：Claude Agent SDK 限制每个阶段的最大对话轮次（默认为 10），复杂任务可能需要更多轮次
+
+**解决方案**：
+1. 使用断点续传功能，从失败的阶段重试
+2. 在 `agentforge/workflow/engine.py` 中增加对应阶段的 `max_turns` 参数值
+3. 当前所有阶段已配置为 `max_turns=30`，基本满足大多数场景
+
+```python
+# 各阶段的 max_turns 配置（位于 engine.py）
+intent_analysis:   max_turns=30   # 意图分析
+resource_check:    max_turns=30   # 资源检查
+resource_build:    max_turns=30   # 资源构建
+validation:        max_turns=30   # 验证
+save_library:      max_turns=30   # 保存到资源库
+```
+
+#### 容器启动失败
+
+**现象**：验证阶段容器无法启动
+
+**可能原因**：
+1. 端口已被占用
+2. Docker 未正确运行
+3. docker-compose.yml 配置错误
+
+**解决方案**：
+```bash
+# 检查 Docker 状态
+docker ps
+
+# 检查端口占用
+sudo lsof -i :<端口号>
+
+# 清理僵尸容器
+docker container prune
+
+# 重新执行验证阶段
+# 使用 CLI 的 resume 功能，选择从 validation 阶段开始
+```
+
+#### 数据库锁定错误
+
+**现象**：`sqlite3.OperationalError: database is locked`
+
+**原因**：多个进程同时访问数据库
+
+**解决方案**：
+```bash
+# 确保只有一个 agentforge 进程在运行
+ps aux | grep agentforge
+
+# 如果有残留进程，结束它
+kill <进程号>
+```
+
+#### API 调用失败
+
+**现象**：连接 API 失败或超时
+
+**解决方案**：
+1. 检查 `.env` 文件中的 API 配置是否正确
+2. 确认网络连接正常
+3. 验证 API 密钥是否有效
+4. 如果使用第三方 API 端点，确认其服务状态
+
+### 断点续传使用指南
+
+当工作流失败后，可以使用断点续传功能：
+
+```
+1. 在主菜单选择 resume (或输入 2)
+2. 从失败任务列表中选择要恢复的工作流
+3. 选择恢复模式：
+   - 从当前失败阶段重试
+   - 从上一个成功阶段重新开始
+4. 系统会保留已完成阶段的数据，只重新执行指定阶段及之后的阶段
+```
+
+### 配置参数说明
+
+| 参数 | 说明 | 默认值 | 位置 |
+|------|------|--------|------|
+| `max_turns` | 每阶段最大对话轮次 | 30 | `engine.py` |
+| `MAX_VALIDATION_RETRIES` | 验证最大重试次数 | 3 | `.env` |
+| `VALIDATION_TIMEOUT` | 验证超时时间（秒） | 120 | `.env` |
+| `LOG_LEVEL` | 日志级别 | INFO | `.env` |
 
 ## 许可证
 

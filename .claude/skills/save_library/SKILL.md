@@ -14,9 +14,23 @@ max_rounds: 3
 
 **重要**：只有验证通过的配置才能保存！
 
-## 指令
+## 格式要求（非常重要！）
 
-### 步骤 1：验证保存条件
+**所有字段必须使用正确的 JSON 格式：**
+
+| 字段 | 正确格式 | 错误格式 |
+|------|---------|---------|
+| `environment` | `{"KEY": "value"}` | `"KEY=value"` |
+| `volumes` | `["host:container"]` | `"host:container"` |
+| `dependencies` | `["package>=1.0"]` | `"package>=1.0"` |
+| `tags` | `["tag1", "tag2"]` | `"tag1,tag2"` |
+
+**从 docker-compose.yml 提取时必须转换格式：**
+- 环境变量 `KEY=value` → `{"KEY": "value"}`
+- 卷挂载 `host:container` → `["host:container"]`
+- requirements.txt 每行一个包 → 按行分割成数组
+
+## 步骤 1：验证保存条件
 
 确认以下条件满足：
 1. 验证阶段返回 `success: true`
