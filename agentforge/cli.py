@@ -33,12 +33,13 @@ console = Console()
 def show_banner():
     """显示程序横幅"""
     banner = Text()
-    banner.append("    ██████╗ ███████╗████████╗██████╗  ██████╗ ███████╗\n", style="bold cyan")
-    banner.append("   ██╔════╝ ██╔════╝╚══██╔══╝██╔══██╗██╔═══██╗██╔════╝\n", style="bold cyan")
-    banner.append("   ██║  ███╗█████╗     ██║   ██████╔╝██║   ██║███████╗\n", style="bold cyan")
-    banner.append("   ██║   ██║██╔══╝     ██║   ██╔═══╝ ██║   ██║╚════██║\n", style="bold cyan")
-    banner.append("   ╚██████╔╝███████╗   ██║   ██║     ╚██████╔╝███████║\n", style="bold cyan")
-    banner.append("    ╚═════╝ ╚══════╝   ╚═╝   ╚═╝      ╚═════╝ ╚══════╝\n", style="bold cyan")
+    # ASCII 艺术字: AGENTFORGE
+    banner.append("\n █████╗  ██████╗ ███████╗███╗   ██╗████████╗███████╗ ██████╗ ██████╗  ██████╗ ███████╗\n", style="bold cyan")
+    banner.append("██╔══██╗██╔════╝ ██╔════╝████╗  ██║╚══██╔══╝██╔════╝██╔═══██╗██╔══██╗██╔════╝ ██╔════╝\n", style="bold cyan")
+    banner.append("███████║██║  ███╗█████╗  ██╔██╗ ██║   ██║   █████╗  ██║   ██║██████╔╝██║  ███╗█████╗\n", style="bold cyan")
+    banner.append("██╔══██║██║   ██║██╔══╝  ██║╚██╗██║   ██║   ██╔══╝  ██║   ██║██╔══██╗██║   ██║██╔══╝\n", style="bold cyan")
+    banner.append("██║  ██║╚██████╔╝███████╗██║ ╚████║   ██║   ██║     ╚██████╔╝██║  ██║╚██████╔╝███████╗\n", style="bold cyan")
+    banner.append("╚═╝  ╚═╝ ╚═════╝ ╚══════╝╚═╝  ╚═══╝   ╚═╝   ╚═╝      ╚═════╝ ╚═╝  ╚═╝ ╚═════╝ ╚══════╝\n", style="bold cyan")
     banner.append("\n           智能体自动化部署框架 v", style="white")
     banner.append(f"{__version__}\n", style="bold green")
 

@@ -234,7 +234,7 @@ AgentForge/
 | PostgreSQL | 关系型数据库 | `postgres:16-alpine` | pgAdmin4 |
 | MySQL | 关系型数据库 | `mysql:8.0` | phpMyAdmin |
 | MongoDB | 文档数据库 | `mongo:7` | Mongo Express |
-| Redis | 缓存数据库 | `redis:7.2-alpine` | Redis Commander |
+| Redis | 缓存数据库 | `redis:7.2-alpine` | Redis Insight |
 | Qdrant | 向量数据库 | `qdrant/qdrant:latest` | Qdrant Dashboard |
 | Chroma | 向量数据库 | `chromadb/chroma:latest` | Chroma UI |
 | Kafka | 消息队列 | `confluentinc/cp-kafka:latest` | Kafka UI |
@@ -263,13 +263,13 @@ AgentForge 会记录验证阶段的修复过程，包括：
 |----------|------|------|
 | 信源 | 数据库、消息队列等 | Redis, PostgreSQL, MongoDB |
 | 智能体 | 完整的智能体代码和配置 | LangChain Redis Agent |
-| 管理工具 | Web 管理界面（每个信源必须有） | Redis Commander, pgAdmin4, Mongo Express |
+| 管理工具 | Web 管理界面（每个信源必须有） | Redis Insight, pgAdmin4, Mongo Express |
 
 ### 管理工具映射表
 
 | 信源类型 | 管理工具 | Docker 镜像 | 默认端口 |
 |----------|----------|------------|----------|
-| Redis | Redis Commander | `rediscommander/redis-commander:latest` | 8081 |
+| Redis | Redis Insight | `redis/redisinsight:latest` | 8001 |
 | PostgreSQL | pgAdmin4 | `dpage/pgadmin4:latest` | 5050 |
 | MySQL | phpMyAdmin | `phpmyadmin:latest` | 8080 |
 | MongoDB | Mongo Express | `mongo-express:latest` | 8081 |
