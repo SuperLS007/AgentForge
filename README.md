@@ -412,15 +412,15 @@ cat data/logs/wf_<timestamp>_<id>/raw_output.txt
 **解决方案**：
 1. 使用断点续传功能，从失败的阶段重试
 2. 在 `agentforge/workflow/engine.py` 中增加对应阶段的 `max_turns` 参数值
-3. 当前所有阶段已配置为 `max_turns=30`，基本满足大多数场景
+3. 当前所有阶段已配置为 `max_turns=50`，基本满足大多数场景
 
 ```python
 # 各阶段的 max_turns 配置（位于 engine.py）
-intent_analysis:   max_turns=30   # 意图分析
-resource_check:    max_turns=30   # 资源检查
-resource_build:    max_turns=30   # 资源构建
-validation:        max_turns=30   # 验证
-save_library:      max_turns=30   # 保存到资源库
+intent_analysis:   max_turns=50   # 意图分析
+resource_check:    max_turns=50   # 资源检查
+resource_build:    max_turns=50   # 资源构建
+validation:        max_turns=50   # 验证
+save_library:      max_turns=50   # 保存到资源库
 ```
 
 #### 容器启动失败
@@ -495,7 +495,7 @@ kill <进程号>
 | `API_BASE` | 生成的智能体使用的 API 地址 | `https://openrouter.ai/api/v1` | `.env` |
 | `API_KEY` | 生成的智能体使用的 API 密钥 | - | `.env` |
 | `MODEL_NAME` | 生成的智能体使用的模型 | `meta-llama/llama-3.1-70b-instruct` | `.env` |
-| `max_turns` | 每阶段最大对话轮次 | 30 | `engine.py` |
+| `max_turns` | 每阶段最大对话轮次 | 50 | `engine.py` |
 | `MAX_VALIDATION_RETRIES` | 验证最大重试次数 | 3 | `.env` |
 | `VALIDATION_TIMEOUT` | 验证超时时间（秒） | 120 | `.env` |
 | `LOG_LEVEL` | 日志级别 | INFO | `.env` |

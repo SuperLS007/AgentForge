@@ -389,7 +389,7 @@ class WorkflowEngine:
             ],
             structured_output=get_resource_check_schema(),
             include_external_mcps=True,
-            max_turns=30  # 资源检查阶段需要大量搜索和文档阅读，增加轮次限制
+            max_turns=50  # 资源检查阶段需要大量搜索和文档阅读，增加轮次限制
         )
 
         prompt = f"""根据以下意图分析结果，查找合适的资源配置：
@@ -465,7 +465,7 @@ class WorkflowEngine:
             ],
             cwd=str(output_dir),
             include_external_mcps=True,
-            max_turns=30  # 统一设置 max_turns=30
+            max_turns=50  # 统一设置 max_turns=50
         )
 
         # 构建搜索提示
@@ -615,7 +615,8 @@ class WorkflowEngine:
                     "mcp__zread__get_repo_structure",
                     "mcp__zread__read_file",
                 ],
-                max_turns=30,
+                max_turns=50,
+                max_buffer_size=10 * 1024 * 1024,  # 10MB 缓冲区，用于捕获容器日志和构建输出
                 cwd=str(Path(compose_file).parent),
                 include_external_mcps=True
             )
@@ -623,17 +624,18 @@ class WorkflowEngine:
             # 构建多轮经验传递
             previous_experience = ""
             if attempt_experience:
-                previous_experience = "\n## 历史尝试经验总结\n\n"
+                previous_experience = "\n## 历史经验总结（之前尝试过的方案）\n\n"
                 for i, exp in enumerate(attempt_experience, 1):
-                    previous_experience += f"### 第 {i} 次尝试\n\n"
+                    previous_experience += f"### 之前尝试 {i}\n\n"
                     previous_experience += f"**遇到的问题**：\n{exp['issues']}\n\n"
                     previous_experience += f"**尝试的修复**：\n{exp['fixes']}\n\n"
                     previous_experience += f"**修复结果**：\n{exp['result']}\n\n"
                     if exp.get('logs'):
                         previous_experience += f"**相关日志**：\n```\n{exp['logs'][:500]}...\n```\n\n"
                 previous_experience += "\n**关键学习**：\n"
-                previous_experience += "- 请仔细分析上述问题，避免重复相同的错误\n"
-                previous_experience += "- 如果之前的修复没有生效，请尝试不同的解决方案\n"
+                previous_experience += "- 仔细分析上述问题，避免重复相同的错误\n"
+                previous_experience += "- 检查代码中是否已包含之前的修复，避免重复修改\n"
+                previous_experience += "- 如果之前的修复没有生效，尝试不同的解决方案\n"
                 previous_experience += "- 使用搜索工具查找官方文档了解正确用法\n"
 
             prompt = f"""请验证以下智能体部署：
@@ -988,7 +990,7 @@ curl -X POST http://localhost:8000/api/chat \\
             ],
             structured_output=get_save_library_schema(),
             include_external_mcps=True,
-            max_turns=30  # save_library 阶段需要多次文件读取和工具调用
+            max_turns=50  # save_library 阶段需要多次文件读取和工具调用
         )
 
         prompt = f"""将验证成功的配置保存到数据库：
