@@ -109,6 +109,7 @@ class DockerConfig:
     volumes: List[str] = field(default_factory=list)
     ports: List[str] = field(default_factory=list)
     healthcheck: Optional[Dict[str, Any]] = None
+    output_directory_path: Optional[str] = None  # 代码输出目录路径，用于复用时参考
 
 
 @dataclass
@@ -134,6 +135,7 @@ class Source:
     tags: List[str] = field(default_factory=list)
     fixes_applied: List[FixRecord] = field(default_factory=list)  # 验证阶段修复的问题
     success_count: int = 0
+    output_directory_path: Optional[str] = None  # 代码输出目录路径，用于复用时参考
     created_at: datetime = field(default_factory=datetime.now)
     updated_at: datetime = field(default_factory=datetime.now)
 
@@ -168,6 +170,7 @@ class CodeTemplate:
     main_code: str
     requirements: str
     additional_files: Dict[str, str] = field(default_factory=dict)
+    output_directory_path: Optional[str] = None  # 代码输出目录路径，用于复用时参考
 
 
 @dataclass
@@ -187,6 +190,7 @@ class Agent:
     status: AgentStatus = AgentStatus.CREATING
     workflow_id: Optional[str] = None
     success_count: int = 0
+    output_directory_path: Optional[str] = None  # 代码输出目录路径，用于复用时参考
     created_at: datetime = field(default_factory=datetime.now)
     updated_at: datetime = field(default_factory=datetime.now)
 
@@ -241,16 +245,19 @@ class ResourceConfig:
     port: Optional[int] = None
     from_database: bool = False  # 是否来自数据库
     success_count: int = 0
+    output_directory: Optional[str] = None  # 代码输出目录路径，用于复用时参考
+    fixes_count: int = 0  # 修复记录数量
 
 
 @dataclass
 class ResourceCheckResult:
     """资源检查结果"""
     sources: List[ResourceConfig] = field(default_factory=list)
-    agent: Optional[Dict[str, Any]] = None
+    agents: List[Dict[str, Any]] = field(default_factory=list)  # 🆕 改为数组，支持多个参考智能体
     admin_tools: List[Dict[str, Any]] = field(default_factory=list)
     framework: str = "langchain"  # 智能体使用的框架
     search_results: List[str] = field(default_factory=list)  # 搜索结果列表
+    match_type: str = "none"  # 🆕 匹配类型: full=完全匹配, partial=部分匹配, none=无匹配
 
 
 # ================================

@@ -1,24 +1,25 @@
 # AgentForge Requirements
 # 智能体自动化部署框架
+# Python 3.11+ required
 
 # ============================
 # 核心依赖
 # ============================
 
-# Claude Agent SDK - Anthropic 官方 SDK
+# Claude Agent SDK - Anthropic 官方 SDK，用于构建多智能体工作流
 claude-agent-sdk>=0.1.0
 
-# Python 标准库扩展
+# 环境变量管理
 python-dotenv>=1.0.0
 
 # ============================
 # CLI 依赖
 # ============================
 
-# CLI 框架
+# 命令行界面框架
 click>=8.1.0
 
-# CLI 美化
+# CLI 美化（表格、进度条、语法高亮等）
 rich>=13.7.0
 
 # ============================
@@ -26,6 +27,11 @@ rich>=13.7.0
 # ============================
 
 # SQLite 是 Python 内置的，无需额外依赖
+# 数据库文件位于: data/databases/
+# - sources.db: 信源配置数据库
+# - agents.db: 智能体配置数据库
+# - admin_tools.db: 管理工具配置数据库
+# - workflows.db: 工作流快照数据库（断点续传）
 
 # ============================
 # 开发依赖（可选）
@@ -52,5 +58,19 @@ rich>=13.7.0
 # - redis>=5.0.0
 # - psycopg2-binary>=2.9.9
 # - pymongo>=4.6.1
+# - langchain>=0.1.0
+# - langchain-openai>=0.0.1
+# - playwright>=1.40.0
 #
 # 这些依赖会自动包含在每个智能体项目的 requirements.txt 中
+#
+# ============================
+# 新功能说明 (v1.1.0)
+# ============================
+#
+# - 智能匹配系统：根据 match_type (full/partial/none) 采用不同复用策略
+# - 代码路径追踪：记录 output_directory_path 用于后续复用参考
+# - 新增 MCP 工具：
+#   - mcp__database__increment_success: 递增成功计数
+#   - mcp__database__add_fixes: 追加修复记录
+# - 智能保存策略：避免创建重复记录，支持增量更新

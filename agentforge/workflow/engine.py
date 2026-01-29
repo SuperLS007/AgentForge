@@ -479,6 +479,49 @@ class WorkflowEngine:
         if intent.framework_preference:
             search_hints.append(f"- {intent.framework_preference} 框架的官方文档和示例")
 
+        # 获取 match_type 和 agents 信息
+        match_type = getattr(resources, 'match_type', 'none')
+        agents = getattr(resources, 'agents', [])
+
+        # 构建参考代码信息
+        reference_code_info = ""
+        if match_type == "full" and agents:
+            reference_code_info = "\n## 【完全匹配】可复用的现有代码\n\n"
+            reference_code_info += f"数据库中存在完全匹配的智能体配置，可以参考现有代码：\n\n"
+            for agent in agents:
+                if isinstance(agent, dict):
+                    agent_name = agent.get('name', 'unknown')
+                    output_dir = agent.get('output_directory', '')
+                    framework = agent.get('framework', '')
+                else:
+                    agent_name = getattr(agent, 'name', 'unknown')
+                    output_dir = getattr(agent, 'output_directory', '')
+                    framework = getattr(agent, 'framework', '')
+                reference_code_info += f"- **智能体名称**: {agent_name}\n"
+                reference_code_info += f"  - **框架**: {framework}\n"
+                reference_code_info += f"  - **代码路径**: {output_dir}\n"
+                if output_dir:
+                    reference_code_info += f"  - **操作**: 使用 Read 工具读取 {output_dir} 中的文件，参考或复制代码结构\n\n"
+        elif match_type == "partial":
+            reference_code_info = "\n## 【部分匹配】可参考的现有代码\n\n"
+            reference_code_info += f"数据库中存在部分匹配的配置，可以参考部分代码：\n\n"
+            for source in resources.sources:
+                if isinstance(source, dict):
+                    source_name = source.get('name', 'unknown')
+                    output_dir = source.get('output_directory', '')
+                    from_db = source.get('from_database', False)
+                else:
+                    source_name = getattr(source, 'name', 'unknown')
+                    output_dir = getattr(source, 'output_directory', '')
+                    from_db = getattr(source, 'from_database', False)
+                if from_db and output_dir:
+                    reference_code_info += f"- **信源**: {source_name}\n"
+                    reference_code_info += f"  - **代码路径**: {output_dir}\n"
+                    reference_code_info += f"  - **操作**: 可参考该信源的配置和连接代码\n\n"
+        elif match_type == "none":
+            reference_code_info = "\n## 【无匹配】需要从零构建\n\n"
+            reference_code_info += "数据库中没有匹配的配置，需要从零开始搜索并生成。\n"
+
         prompt = f"""根据以下信息生成智能体部署文件：
 
 ## 意图分析
@@ -486,6 +529,10 @@ class WorkflowEngine:
 
 ## 资源配置
 {json.dumps(resources.__dict__, ensure_ascii=False, indent=2)}
+
+## 匹配类型
+{match_type}
+{reference_code_info}
 
 ## 输出目录
 {output_dir}
@@ -977,10 +1024,16 @@ curl -X POST http://localhost:8000/api/chat \\
             system_prompt=SAVE_LIBRARY_SYSTEM_PROMPT,
             allowed_tools=[
                 "Read", "Write", "Grep", "Glob", "TodoWrite",
+                # 查询工具（先查询再保存，避免重复）
+                "mcp__database__query_sources",
+                "mcp__database__query_agents",
+                # 保存工具
                 "mcp__database__save_source",
                 "mcp__database__save_agent",
                 "mcp__database__save_admin_tool",
-                "mcp__database__save_agent_tool",
+                # 智能更新工具
+                "mcp__database__increment_success",
+                "mcp__database__add_fixes",
                 # 外部 MCP 工具 - 用于搜索和查阅文档确认配置信息
                 "mcp__web-search__search",
                 "mcp__web-search-prime__webSearchPrime",
@@ -993,10 +1046,54 @@ curl -X POST http://localhost:8000/api/chat \\
             max_turns=50  # save_library 阶段需要多次文件读取和工具调用
         )
 
+        # 构建 fix_records 信息，传递给 save_library 阶段
+        fix_info = ""
+        if validation.fix_records:
+            fix_info = "\n## 验证阶段修复记录\n\n这些是验证过程中发现并修复的问题，请保存到配置的 fixes_applied 字段中：\n\n"
+            for i, fix in enumerate(validation.fix_records, 1):
+                fix_info += f"### 修复 {i}\n"
+                fix_info += f"- **问题**: {fix.issue}\n"
+                if fix.solution:
+                    fix_info += f"- **解决方案**: {fix.solution}\n"
+                if fix.file_path:
+                    fix_info += f"- **文件**: {fix.file_path}:{fix.line_number}\n"
+                fix_info += "\n"
+
+        # 获取 output_dir（从 build.result 或 resource_build context）
+        output_dir = build.output_directory
+        if not output_dir and self.workflow_context.resource_build:
+            resource_build_dict = self.workflow_context.resource_build
+            if isinstance(resource_build_dict, dict):
+                output_dir = resource_build_dict.get("output_dir")
+            elif isinstance(resource_build_dict, str):
+                import json
+                try:
+                    resource_build_dict = json.loads(resource_build_dict)
+                    output_dir = resource_build_dict.get("output_dir")
+                except:
+                    pass
+
         prompt = f"""将验证成功的配置保存到数据库：
 
 ## 构建输出目录
-{build.output_directory}
+{output_dir or build.output_directory or ''}
+{fix_info}
+
+## 【重要】代码输出目录路径
+`output_directory_path`: {output_dir or build.output_directory or ''}
+
+**保存配置时，请务必将此路径传入 `output_directory_path` 参数**，这样后续复用时可以直接参考已有代码。
+
+## 智能保存策略
+
+1. **先查询现有记录**：
+   - 使用 `mcp__database__query_agents` 按名称查询智能体是否存在
+   - 使用 `mcp__database__query_sources` 按名称查询信源是否存在
+
+2. **根据存在情况选择操作**：
+   - **如果已存在**：使用 `mcp__database__increment_success` 递增 success_count
+   - **如果不存在**：使用 `mcp__database__save_source`/`mcp__database__save_agent` 保存，**务必传入 output_directory_path 参数**
+   - **如果有新修复**：使用 `mcp__database__add_fixes` 追加修复记录
 
 请读取生成的文件，并将以下配置保存到数据库：
 1. 信源配置
@@ -1044,6 +1141,7 @@ curl -X POST http://localhost:8000/api/chat \\
         structured_output: Optional[dict] = None,
         cwd: Optional[str] = None,
         max_turns: int = 30,
+        max_buffer_size: Optional[int] = None,
         include_external_mcps: bool = False
     ) -> ClaudeAgentOptions:
         """
@@ -1098,7 +1196,7 @@ curl -X POST http://localhost:8000/api/chat \\
             max_turns=max_turns,
             setting_sources=["project"],
             cwd=cwd or str(Config.PROJECT_ROOT),
-            max_buffer_size=10485760  # 10MB buffer size (默认 1MB 是 1048576)
+            **({"max_buffer_size": max_buffer_size} if max_buffer_size else {})
         )
 
         # 添加结构化输出

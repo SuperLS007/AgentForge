@@ -284,6 +284,80 @@ AgentForge/
 - **LangChain**：成熟的 LLM 应用开发框架
 - **OpenHands**：AI 软件工程师框架
 
+## 智能资源复用机制
+
+AgentForge 引入了 **智能匹配系统**，根据数据库中历史配置与当前需求的匹配程度，采用不同的复用策略：
+
+### 匹配类型（match_type）
+
+| 类型 | 说明 | 策略 | 示例场景 |
+|------|------|------|----------|
+| `full` | 完全匹配 | 参考现有代码路径，复制/重写后生成 | 数据库中存在相同的「信源+框架」配置（如 LangChain+Redis），且 `success_count > 0` |
+| `partial` | 部分匹配 | 参考部分代码，搜索缺失组件 | 存在部分可复用配置（如已有 Redis，需要 LangChain+Redis+MySQL） |
+| `none` | 无匹配 | 从零开始，完整搜索构建 | 数据库中没有相关配置 |
+
+### 代码路径追踪
+
+每个成功保存的配置都会记录 `output_directory_path`，存储已验证代码的完整路径：
+
+```python
+# Source 数据模型
+@dataclass
+class Source:
+    output_directory_path: Optional[str] = None  # 代码输出目录路径，用于复用时参考
+
+# Agent 数据模型
+@dataclass
+class Agent:
+    output_directory_path: Optional[str] = None  # 代码输出目录路径，用于复用时参考
+```
+
+### 智能保存策略
+
+保存阶段（Save Library）采用智能合并方式，避免创建重复记录：
+
+1. **先查询**：使用 `mcp__database__query_agents` 和 `mcp__database__query_sources` 检查记录是否存在
+2. **根据情况操作**：
+   - **记录已存在**：使用 `mcp__database__increment_success` 递增 `success_count`
+   - **记录不存在**：使用 `mcp__database__save_source`/`mcp__database__save_agent` 保存，并传入 `output_directory_path`
+   - **有新修复**：使用 `mcp__database__add_fixes` 追加修复记录
+
+### 新增 MCP 工具
+
+| 工具名称 | 说明 | 参数 |
+|---------|------|------|
+| `mcp__database__increment_success` | 递增已存在记录的成功计数 | `record_type` ("source"/"agent")、`name` |
+| `mcp__database__add_fixes` | 追加新的修复记录到现有配置 | `record_type`、`name`、`fixes`（数组） |
+
+### 复用流程示例
+
+```
+用户需求: "创建一个 LangChain + Redis 智能体"
+              │
+              ▼
+┌─────────────────────────────────────┐
+│  资源检查阶段 (Resource Check)       │
+│                                     │
+│ 查询数据库:                          │
+│ - LangChain + Redis 存在？          │
+│ - success_count > 0 ?               │
+│                                     │
+│ 结果: match_type = "full"           │
+│ 返回: output_directory_path         │
+└─────────────────────────────────────┘
+              │
+              ▼
+┌─────────────────────────────────────┐
+│  资源构建阶段 (Resource Build)       │
+│                                     │
+│ 1. 使用 Read 工具读取历史代码        │
+│ 2. 分析代码结构和配置                │
+│ 3. 复制/重写代码                     │
+│ 4. 根据当前需求调整                  │
+│ 5. 仍生成完整部署文件                │
+└─────────────────────────────────────┘
+```
+
 ## 循环学习机制
 
 AgentForge 通过 **FixRecord** 数据模型记录验证阶段的修复过程：

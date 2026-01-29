@@ -295,21 +295,41 @@ def list_sources_menu(source_db):
         table.add_column("端口", style="blue")
         table.add_column("成功", style="green", justify="right")
         table.add_column("修复", style="magenta", justify="right")
+        table.add_column("代码路径", style="cyan")
 
         for i, s in enumerate(sources, 1):
             fix_count = len(s.fixes_applied)
+            # 显示代码路径状态
+            if s.output_directory_path:
+                # 截取路径显示
+                path = s.output_directory_path
+                if "wf_" in path:
+                    # 只显示工作流目录名
+                    path_part = path.split("wf_")[-1][:15]
+                    path_display = f"[green]✓[/green] {path_part}"
+                else:
+                    path_display = f"[green]✓[/green] 有"
+            else:
+                path_display = "[dim]无[/dim]"
+
             table.add_row(
                 str(i),
                 s.name,
                 s.type.value,
-                s.config.docker_image[:30] + "..." if len(s.config.docker_image) > 30 else s.config.docker_image,
+                s.config.docker_image[:25] + "..." if len(s.config.docker_image) > 25 else s.config.docker_image,
                 str(s.config.port),
                 str(s.success_count),
-                str(fix_count)
+                str(fix_count),
+                path_display
             )
 
         console.print(table)
         console.print()
+
+        # 统计信息
+        with_path = sum(1 for s in sources if s.output_directory_path)
+        if with_path > 0:
+            console.print(f"[dim]💡 有 {with_path}/{len(sources)} 个信源包含可复用代码路径[/dim]\n")
 
         # 操作选项
         console.print("[bold yellow]操作选项：[/bold yellow]")
@@ -356,8 +376,21 @@ def show_source_detail(source):
     info_table.add_row("成功次数", str(source.success_count))
     info_table.add_row("修复记录", str(len(source.fixes_applied)) + " 条")
 
+    # 代码路径信息
+    if source.output_directory_path:
+        info_table.add_row("代码路径", f"[green]{source.output_directory_path}[/green]")
+    else:
+        info_table.add_row("代码路径", "[dim]无记录[/dim]")
+
     console.print(info_table)
     console.print()
+
+    # 代码路径提示
+    if source.output_directory_path:
+        console.print("[bold cyan]💡 可复用代码：[/bold cyan]")
+        console.print(f"  [dim]该信源有完整的代码实现，路径见上方[/dim]\n")
+    else:
+        console.print("[dim]💡 此信源暂无记录的代码路径，需要重新生成[/dim]\n")
 
     # 环境变量
     if source.config.environment:
@@ -425,9 +458,21 @@ def list_agents_menu(agent_db):
         table.add_column("端口", style="dim white")
         table.add_column("成功", style="green", justify="right")
         table.add_column("修复", style="magenta", justify="right")
+        table.add_column("代码路径", style="cyan")
 
         for i, a in enumerate(agents, 1):
             fix_count = len(a.fixes_applied)
+            # 显示代码路径状态
+            if a.output_directory_path:
+                path = a.output_directory_path
+                if "wf_" in path:
+                    path_part = path.split("wf_")[-1][:15]
+                    path_display = f"[green]✓[/green] {path_part}"
+                else:
+                    path_display = f"[green]✓[/green] 有"
+            else:
+                path_display = "[dim]无[/dim]"
+
             table.add_row(
                 str(i),
                 a.name,
@@ -435,11 +480,17 @@ def list_agents_menu(agent_db):
                 a.status.value,
                 str(a.config.server_port),
                 str(a.success_count),
-                str(fix_count)
+                str(fix_count),
+                path_display
             )
 
         console.print(table)
         console.print()
+
+        # 统计信息
+        with_path = sum(1 for a in agents if a.output_directory_path)
+        if with_path > 0:
+            console.print(f"[dim]💡 有 {with_path}/{len(agents)} 个智能体包含可复用代码路径[/dim]\n")
 
         # 操作选项
         console.print("[bold yellow]操作选项：[/bold yellow]")
@@ -486,8 +537,39 @@ def show_agent_detail(agent):
     info_table.add_row("成功次数", str(agent.success_count))
     info_table.add_row("修复记录", str(len(agent.fixes_applied)) + " 条")
 
+    # 代码路径信息
+    if agent.output_directory_path:
+        info_table.add_row("代码路径", f"[green]{agent.output_directory_path}[/green]")
+    else:
+        info_table.add_row("代码路径", "[dim]无记录[/dim]")
+
+    # 关联信源
+    if agent.source_ids:
+        info_table.add_row("关联信源", f"{len(agent.source_ids)} 个")
+
     console.print(info_table)
     console.print()
+
+    # 代码路径提示
+    if agent.output_directory_path:
+        console.print("[bold cyan]💡 可复用代码：[/bold cyan]")
+        console.print(f"  [dim]该智能体有完整的代码实现，路径见上方[/dim]\n")
+    else:
+        console.print("[dim]💡 此智能体暂无记录的代码路径，需要重新生成[/dim]\n")
+
+    # 关联信源详情
+    if agent.source_ids:
+        from agentforge.database.database import DatabaseFactory
+        source_db = DatabaseFactory.get_source_database()
+        console.print("[bold]关联的信源：[/bold]")
+        for source_id in agent.source_ids[:5]:  # 最多显示5个
+            # 尝试通过名称查找（因为我们可能没有完整ID）
+            sources = source_db.list_all()
+            for s in sources:
+                if s.id == source_id or s.id.startswith(source_id[:8]):
+                    console.print(f"  - [yellow]{s.name}[/yellow] ({s.type.value})")
+                    break
+        console.print()
 
     # 系统提示词
     if agent.system_prompt:
@@ -621,55 +703,73 @@ def list_all_view_menu():
     show_banner()
     show_header("全部资源列表")
 
-    # 创建表格
+    # 先显示统计汇总
+    source_db = DatabaseFactory.get_source_database()
+    agent_db = DatabaseFactory.get_agent_database()
+    admin_tool_db = DatabaseFactory.get_admin_tool_database()
+
+    sources = source_db.list_all()
+    agents = agent_db.list_all()
+    admin_tools = admin_tool_db.list_all()
+
+    # 统计信息
+    total_success = sum(s.success_count for s in sources) + sum(a.success_count for a in agents) + sum(t.success_count for t in admin_tools)
+    total_fixes = sum(len(s.fixes_applied) for s in sources) + sum(len(a.fixes_applied) for a in agents)
+
+    sources_with_path = sum(1 for s in sources if s.output_directory_path)
+    agents_with_path = sum(1 for a in agents if a.output_directory_path)
+
+    console.print("\n[bold]资源统计汇总：[/bold]\n")
+    console.print(f"  📦 信源:       [cyan]{len(sources)}[/cyan] 条 ([green]{sources_with_path}[/green] 条有代码)")
+    console.print(f"  🤖 智能体:     [cyan]{len(agents)}[/cyan] 条 ([green]{agents_with_path}[/green] 条有代码)")
+    console.print(f"  🔧 管理工具:   [cyan]{len(admin_tools)}[/cyan] 条")
+    console.print(f"  [bold]总计:       [yellow]{len(sources) + len(agents) + len(admin_tools)}[/yellow] 条")
+    console.print(f"  [dim]总成功次数:   {total_success}[/dim]")
+    console.print(f"  [dim]总修复记录:   {total_fixes}[/dim]\n")
+
+    if sources_with_path > 0 or agents_with_path > 0:
+        console.print(f"[bold cyan]💡 可复用资源：[/bold cyan]")
+        if sources_with_path > 0:
+            console.print(f"  [dim]- {sources_with_path} 个信源有代码实现可以参考[/dim]")
+        if agents_with_path > 0:
+            console.print(f"  [dim]- {agents_with_path} 个智能体有代码实现可以复用[/dim]")
+        console.print()
+
+    # 创建详细表格
     table = Table(box=box.ROUNDED, border_style="cyan")
     table.add_column("类型", style="bold cyan", width=15)
     table.add_column("名称", style="bold green")
     table.add_column("详细信息", style="dim white")
-    table.add_column("成功次数", style="yellow", justify="right")
+    table.add_column("成功", style="yellow", justify="right")
+    table.add_column("代码", style="cyan", width=8)
 
     # 信源
-    source_db = DatabaseFactory.get_source_database()
-    sources = source_db.list_all()
-
     if sources:
         for s in sources:
             detail = f"[dim]{s.type.value} | {s.config.docker_image}[/dim]"
-            table.add_row("📦 信源", s.name, detail, str(s.success_count))
+            code_status = "[green]✓[/green]" if s.output_directory_path else "[dim]-[/dim]"
+            table.add_row("📦 信源", s.name, detail, str(s.success_count), code_status)
     else:
-        table.add_row("📦 信源", "[dim](空)[/dim]", "", "")
+        table.add_row("📦 信源", "[dim](空)[/dim]", "", "", "")
 
     # 智能体
-    agent_db = DatabaseFactory.get_agent_database()
-    agents = agent_db.list_all()
-
     if agents:
         for a in agents:
             detail = f"[dim]{a.framework.value} | {a.status.value}[/dim]"
-            table.add_row("🤖 智能体", a.name, detail, str(a.success_count))
+            code_status = "[green]✓[/green]" if a.output_directory_path else "[dim]-[/dim]"
+            table.add_row("🤖 智能体", a.name, detail, str(a.success_count), code_status)
     else:
-        table.add_row("🤖 智能体", "[dim](空)[/dim]", "", "")
+        table.add_row("🤖 智能体", "[dim](空)[/dim]", "", "", "")
 
     # 管理工具
-    admin_tool_db = DatabaseFactory.get_admin_tool_database()
-    admin_tools = admin_tool_db.list_all()
-
     if admin_tools:
         for t in admin_tools:
             detail = f"[dim]{t.type.value}[/dim]"
-            table.add_row("🔧 管理工具", t.name, detail, str(t.success_count))
+            table.add_row("🔧 管理工具", t.name, detail, str(t.success_count), "[dim]-[/dim]")
     else:
-        table.add_row("🔧 管理工具", "[dim](空)[/dim]", "", "")
+        table.add_row("🔧 管理工具", "[dim](空)[/dim]", "", "", "")
 
     console.print(table)
-    console.print()
-
-    # 统计信息
-    total = len(sources) + len(agents) + len(admin_tools)
-    console.print(f"[bold]总计:[/bold] {total} 条资源记录")
-    console.print(f"  [dim]• 信源: {len(sources)}[/dim]")
-    console.print(f"  [dim]• 智能体: {len(agents)}[/dim]")
-    console.print(f"  [dim]• 管理工具: {len(admin_tools)}[/dim]")
     console.print()
 
     Prompt.ask("[bold cyan]按 Enter 返回[/bold cyan]")

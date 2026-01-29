@@ -130,6 +130,7 @@ class SourceDatabase(DatabaseManager):
                     "volumes": source.docker_config.volumes,
                     "ports": source.docker_config.ports,
                     "healthcheck": source.docker_config.healthcheck,
+                    "output_directory_path": source.docker_config.output_directory_path,
                 }
 
             fixes_json = self._serialize_list([f.to_dict() for f in source.fixes_applied])
@@ -243,7 +244,8 @@ class SourceDatabase(DatabaseManager):
                 environment=docker_dict.get("environment", {}),
                 volumes=docker_dict.get("volumes", []),
                 ports=docker_dict.get("ports", []),
-                healthcheck=docker_dict.get("healthcheck")
+                healthcheck=docker_dict.get("healthcheck"),
+                output_directory_path=docker_dict.get("output_directory_path")
             )
 
         # 解析修复记录
@@ -251,6 +253,12 @@ class SourceDatabase(DatabaseManager):
         if row["fixes_applied_json"]:
             fixes_data = self._deserialize_list(row["fixes_applied_json"])
             fixes_applied = [FixRecord.from_dict(f) for f in fixes_data]
+
+        # 获取 output_directory_path (sqlite3.Row 需要特殊处理)
+        try:
+            output_dir = row["output_directory_path"]
+        except IndexError:
+            output_dir = None
 
         return Source(
             id=row["id"],
@@ -262,6 +270,7 @@ class SourceDatabase(DatabaseManager):
             tags=self._deserialize_list(row["tags_json"]),
             fixes_applied=fixes_applied,
             success_count=row["success_count"],
+            output_directory_path=output_dir,
             created_at=datetime.fromisoformat(row["created_at"]),
             updated_at=datetime.fromisoformat(row["updated_at"])
         )
@@ -341,6 +350,7 @@ class AgentDatabase(DatabaseManager):
                     "main_code": agent.code_template.main_code,
                     "requirements": agent.code_template.requirements,
                     "additional_files": agent.code_template.additional_files,
+                    "output_directory_path": agent.code_template.output_directory_path,
                 }
 
             fixes_json = self._serialize_list([f.to_dict() for f in agent.fixes_applied])
@@ -463,6 +473,7 @@ class AgentDatabase(DatabaseManager):
                 main_code=template_dict["main_code"],
                 requirements=template_dict["requirements"],
                 additional_files=template_dict.get("additional_files", {}),
+                output_directory_path=template_dict.get("output_directory_path")
             )
 
         # 解析修复记录
@@ -470,6 +481,12 @@ class AgentDatabase(DatabaseManager):
         if row["fixes_applied_json"]:
             fixes_data = self._deserialize_list(row["fixes_applied_json"])
             fixes_applied = [FixRecord.from_dict(f) for f in fixes_data]
+
+        # 获取 output_directory_path (sqlite3.Row 需要特殊处理)
+        try:
+            output_dir = row["output_directory_path"]
+        except IndexError:
+            output_dir = None
 
         return Agent(
             id=row["id"],
@@ -486,6 +503,7 @@ class AgentDatabase(DatabaseManager):
             status=AgentStatus(row["status"]),
             workflow_id=row["workflow_id"],
             success_count=row["success_count"],
+            output_directory_path=output_dir,
             created_at=datetime.fromisoformat(row["created_at"]),
             updated_at=datetime.fromisoformat(row["updated_at"])
         )

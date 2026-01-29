@@ -4,12 +4,13 @@ Database MCP 服务器
 """
 
 import uuid
+import json
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict
 from claude_agent_sdk import tool, create_sdk_mcp_server
 
-from agentforge.database.database import DatabaseFactory
+from agentforge.database.database import DatabaseFactory, get_db_connection
 from agentforge.database.models import (
     Source, SourceType, AdminTool, AdminToolType,
     Agent, AgentFramework, AgentStatus,
@@ -39,11 +40,15 @@ from agentforge import Config
         "dockerfile_content": {"type": "string"},
         "compose_config": {"type": "object"},
         "tags": {"type": "array", "items": {"type": "string"}},
-        "fixes_applied": {"type": "array", "items": {"type": "object"}, "description": "修复记录列表"}
+        "fixes_applied": {"type": "array", "items": {"type": "object"}, "description": "修复记录列表"},
+        "output_directory_path": {"type": "string", "description": "代码输出目录路径，用于复用时参考"}
     }
 )
 async def database_save_source(args: Dict[str, Any]) -> Dict[str, Any]:
-    """保存信源配置到数据库"""
+    """保存信源配置到数据库
+
+    增强的参数解析：自动处理字符串格式的 JSON 参数
+    """
     try:
         db = DatabaseFactory.get_source_database()
 
@@ -51,27 +56,74 @@ async def database_save_source(args: Dict[str, Any]) -> Dict[str, Any]:
         existing = db.find_by_name(args["name"])
         source_id = existing.id if existing else str(uuid.uuid4())
 
+        # 🔧 增强的参数解析 - 自动处理字符串格式的 JSON
+        def parse_json_arg(value, expect_type=None):
+            """自动解析字符串格式的 JSON 参数"""
+            if value is None:
+                if expect_type == "dict":
+                    return {}
+                elif expect_type == "list":
+                    return []
+                return value
+
+            # 如果已经是正确类型，直接返回
+            if expect_type == "dict" and isinstance(value, dict):
+                return value
+            if expect_type == "list" and isinstance(value, list):
+                return value
+
+            # 如果是字符串，尝试解析 JSON
+            if isinstance(value, str):
+                try:
+                    parsed = json.loads(value)
+                    return parsed
+                except json.JSONDecodeError:
+                    pass
+
+            # 单值转为列表
+            if expect_type == "list" and not isinstance(value, list):
+                return [value]
+
+            return value
+
+        # 解析并转换参数
+        environment = parse_json_arg(args.get("environment"), "dict")
+        volumes = parse_json_arg(args.get("volumes"), "list")
+        healthcheck = parse_json_arg(args.get("healthcheck"), "dict")
+        compose_config = parse_json_arg(args.get("compose_config"), "dict")
+        tags = parse_json_arg(args.get("tags"), "list")
+        fixes_applied_raw = parse_json_arg(args.get("fixes_applied"), "list")
+
+        # 转换 port 为整数
+        port = args.get("port", 0)
+        if isinstance(port, str):
+            try:
+                port = int(port)
+            except ValueError:
+                port = 0
+
         config = SourceConfig(
             docker_image=args["docker_image"],
             version=args["version"],
-            port=args["port"],
-            environment=args.get("environment", {}),
-            volumes=args.get("volumes", []),
-            healthcheck=args.get("healthcheck")
+            port=port,
+            environment=environment if isinstance(environment, dict) else {},
+            volumes=volumes if isinstance(volumes, list) else [],
+            healthcheck=healthcheck if isinstance(healthcheck, dict) else {}
         )
 
         docker_config = None
-        if "dockerfile_content" in args:
+        if "dockerfile_content" in args or "output_directory_path" in args:
             docker_config = DockerConfig(
                 base_image=args["docker_image"],
                 dockerfile_content=args.get("dockerfile_content"),
-                compose_config=args.get("compose_config")
+                compose_config=compose_config if isinstance(compose_config, dict) else {},
+                output_directory_path=args.get("output_directory_path")
             )
 
-        # 解析修复记录
+        # 解析修复记录（使用已解析的 fixes_applied_raw）
         fixes_applied = []
-        if "fixes_applied" in args and args["fixes_applied"]:
-            for fix_data in args["fixes_applied"]:
+        if fixes_applied_raw:
+            for fix_data in fixes_applied_raw:
                 fixes_applied.append(FixRecord(
                     issue=fix_data.get("issue", ""),
                     solution=fix_data.get("solution", ""),
@@ -88,28 +140,32 @@ async def database_save_source(args: Dict[str, Any]) -> Dict[str, Any]:
             description=args["description"],
             config=config,
             docker_config=docker_config,
-            tags=args.get("tags", []),
+            tags=tags if isinstance(tags, list) else [],
             fixes_applied=fixes_applied,
-            success_count=existing.success_count if existing else 0
+            success_count=(existing.success_count + 1) if existing else 1,
+            output_directory_path=args.get("output_directory_path")
         )
 
         saved_id = db.save(source)
 
         fix_info = f"\n修复记录: {len(fixes_applied)} 条" if fixes_applied else ""
+        path_info = f"\n代码路径: {args.get('output_directory_path')}" if args.get("output_directory_path") else ""
 
         return {
             "content": [{
                 "type": "text",
-                "text": f"信源配置已保存: {args['name']} (ID: {saved_id})\n"
-                       f"成功次数: {source.success_count + 1}"
-                       f"{fix_info}"
+                "text": f"✅ 信源配置已保存: {args['name']} (ID: {saved_id})\n"
+                       f"成功次数: {source.success_count}"
+                       f"{fix_info}{path_info}"
             }]
         }
     except Exception as e:
+        import traceback
+        error_details = f"{str(e)}\n{traceback.format_exc()}"
         return {
             "content": [{
                 "type": "text",
-                "text": f"保存失败: {str(e)}"
+                "text": f"❌ 保存失败: {str(e)}\n\n详细信息:\n{error_details}"
             }],
             "is_error": True
         }
@@ -150,6 +206,7 @@ async def database_query_sources(args: Dict[str, Any]) -> Dict[str, Any]:
                 "port": source.config.port,
                 "success_count": source.success_count,
                 "fixes_count": len(source.fixes_applied),
+                "output_directory": source.output_directory_path,  # 🆕 新增
                 "tags": source.tags
             })
 
@@ -195,42 +252,91 @@ async def database_query_sources(args: Dict[str, Any]) -> Dict[str, Any]:
         "requirements": {"type": "string"},
         "dockerfile_content": {"type": "string"},
         "source_ids": {"type": "array", "items": {"type": "string"}},
-        "fixes_applied": {"type": "array", "items": {"type": "object"}, "description": "修复记录列表"}
+        "fixes_applied": {"type": "array", "items": {"type": "object"}, "description": "修复记录列表"},
+        "output_directory_path": {"type": "string", "description": "代码输出目录路径，用于复用时参考"}
     }
 )
 async def database_save_agent(args: Dict[str, Any]) -> Dict[str, Any]:
-    """保存智能体配置到数据库"""
+    """保存智能体配置到数据库
+
+    增强的参数解析：自动处理字符串格式的 JSON 参数
+    """
     try:
         db = DatabaseFactory.get_agent_database()
 
         existing = db.find_by_name(args["name"])
         agent_id = existing.id if existing else str(uuid.uuid4())
 
+        # 🔧 增强的参数解析 - 自动处理字符串格式的 JSON
+        def parse_json_arg(value, expect_type=None):
+            """自动解析字符串格式的 JSON 参数"""
+            if value is None:
+                if expect_type == "dict":
+                    return {}
+                elif expect_type == "list":
+                    return []
+                return value
+
+            # 如果已经是正确类型，直接返回
+            if expect_type == "dict" and isinstance(value, dict):
+                return value
+            if expect_type == "list" and isinstance(value, list):
+                return value
+
+            # 如果是字符串，尝试解析 JSON
+            if isinstance(value, str):
+                try:
+                    parsed = json.loads(value)
+                    return parsed
+                except json.JSONDecodeError:
+                    pass
+
+            # 单值转为列表
+            if expect_type == "list" and not isinstance(value, list):
+                return [value]
+
+            return value
+
+        # 解析并转换参数
+        dependencies = parse_json_arg(args.get("dependencies"), "list")
+        source_ids = parse_json_arg(args.get("source_ids"), "list")
+        fixes_applied_raw = parse_json_arg(args.get("fixes_applied"), "list")
+
+        # 转换 server_port 为整数
+        server_port = args.get("server_port", 0)
+        if isinstance(server_port, str):
+            try:
+                server_port = int(server_port)
+            except ValueError:
+                server_port = 0
+
         config = AgentConfig(
             docker_image=args["docker_image"],
-            server_port=args["server_port"],
-            dependencies=args.get("dependencies", [])
+            server_port=server_port,
+            dependencies=dependencies if isinstance(dependencies, list) else []
         )
 
         docker_config = None
-        if "dockerfile_content" in args:
+        if "dockerfile_content" in args or "output_directory_path" in args:
             docker_config = DockerConfig(
                 base_image=args["docker_image"],
-                dockerfile_content=args.get("dockerfile_content")
+                dockerfile_content=args.get("dockerfile_content"),
+                output_directory_path=args.get("output_directory_path")
             )
 
         code_template = None
-        if "main_code" in args:
+        if "main_code" in args or "output_directory_path" in args:
             code_template = CodeTemplate(
-                main_code=args["main_code"],
+                main_code=args.get("main_code", ""),
                 requirements=args.get("requirements", ""),
-                additional_files={}
+                additional_files={},
+                output_directory_path=args.get("output_directory_path")
             )
 
-        # 解析修复记录
+        # 解析修复记录（使用已解析的 fixes_applied_raw）
         fixes_applied = []
-        if "fixes_applied" in args and args["fixes_applied"]:
-            for fix_data in args["fixes_applied"]:
+        if fixes_applied_raw:
+            for fix_data in fixes_applied_raw:
                 fixes_applied.append(FixRecord(
                     issue=fix_data.get("issue", ""),
                     solution=fix_data.get("solution", ""),
@@ -250,29 +356,33 @@ async def database_save_agent(args: Dict[str, Any]) -> Dict[str, Any]:
             config=config,
             docker_config=docker_config,
             code_template=code_template,
-            source_ids=args.get("source_ids", []),
+            source_ids=source_ids if isinstance(source_ids, list) else [],
             fixes_applied=fixes_applied,
             status=AgentStatus.ACTIVE,
-            success_count=existing.success_count if existing else 0
+            success_count=(existing.success_count + 1) if existing else 1,
+            output_directory_path=args.get("output_directory_path")
         )
 
         saved_id = db.save(agent)
 
         fix_info = f"\n修复记录: {len(fixes_applied)} 条" if fixes_applied else ""
+        path_info = f"\n代码路径: {args.get('output_directory_path')}" if args.get("output_directory_path") else ""
 
         return {
             "content": [{
                 "type": "text",
-                "text": f"智能体配置已保存: {args['name']} (ID: {saved_id})\n"
-                       f"成功次数: {agent.success_count + 1}"
-                       f"{fix_info}"
+                "text": f"✅ 智能体配置已保存: {args['name']} (ID: {saved_id})\n"
+                       f"成功次数: {agent.success_count}"
+                       f"{fix_info}{path_info}"
             }]
         }
     except Exception as e:
+        import traceback
+        error_details = f"{str(e)}\n{traceback.format_exc()}"
         return {
             "content": [{
                 "type": "text",
-                "text": f"保存失败: {str(e)}"
+                "text": f"❌ 保存失败: {str(e)}\n\n详细信息:\n{error_details}"
             }],
             "is_error": True
         }
@@ -311,7 +421,9 @@ async def database_query_agents(args: Dict[str, Any]) -> Dict[str, Any]:
                 "server_port": agent.config.server_port,
                 "success_count": agent.success_count,
                 "fixes_count": len(agent.fixes_applied),
-                "status": agent.status.value
+                "status": agent.status.value,
+                "output_directory": agent.output_directory_path,  # 🆕 新增
+                "source_ids": agent.source_ids  # 🆕 新增：关联的信源
             })
 
         return {
@@ -385,7 +497,7 @@ async def database_save_admin_tool(args: Dict[str, Any]) -> Dict[str, Any]:
             config=config,
             docker_config=docker_config,
             access_url=args.get("access_url"),
-            success_count=existing.success_count if existing else 0
+            success_count=(existing.success_count + 1) if existing else 1  # 验证成功后增加计数
         )
 
         saved_id = db.save(admin_tool)
@@ -506,6 +618,162 @@ async def database_purge(args: Dict[str, Any]) -> Dict[str, Any]:
 
 
 # ================================
+# 增量更新工具
+# ================================
+
+@tool(
+    "database_increment_success",
+    "递增指定配置的成功计数（用于智能保存阶段）",
+    {
+        "record_type": {"type": "string", "enum": ["source", "agent", "admin_tool"]},
+        "name": {"type": "string"}
+    }
+)
+async def database_increment_success(args: Dict[str, Any]) -> Dict[str, Any]:
+    """递增指定配置的成功计数"""
+    try:
+        record_type = args["record_type"]
+        name = args["name"]
+
+        if record_type == "source":
+            db = DatabaseFactory.get_source_database()
+        elif record_type == "agent":
+            db = DatabaseFactory.get_agent_database()
+        elif record_type == "admin_tool":
+            db = DatabaseFactory.get_admin_tool_database()
+        else:
+            return {
+                "content": [{"type": "text", "text": f"无效的记录类型: {record_type}"}],
+                "is_error": True
+            }
+
+        record = db.find_by_name(name)
+        if not record:
+            return {
+                "content": [{"type": "text", "text": f"未找到 {record_type}: {name}"}],
+                "is_error": True
+            }
+
+        # 直接执行 SQL 更新
+        import sqlite3
+        from agentforge import Config
+
+        if record_type == "source":
+            db_path = Config.DATABASES_DIR / "sources.db"
+            table_name = "sources"
+        elif record_type == "agent":
+            db_path = Config.DATABASES_DIR / "agents.db"
+            table_name = "agents"
+        else:
+            db_path = Config.DATABASES_DIR / "admin_tools.db"
+            table_name = "admin_tools"
+
+        with get_db_connection(db_path) as conn:
+            conn.execute(
+                f"UPDATE {table_name} SET success_count = success_count + 1, updated_at = ? WHERE name = ?",
+                (datetime.now().isoformat(), name)
+            )
+            conn.commit()
+
+        return {
+            "content": [{
+                "type": "text",
+                "text": f"已递增 {record_type} {name} 的成功计数"
+            }]
+        }
+    except Exception as e:
+        return {
+            "content": [{"type": "text", "text": f"操作失败: {str(e)}"}],
+            "is_error": True
+        }
+
+
+@tool(
+    "database_add_fixes",
+    "追加修复记录到现有配置",
+    {
+        "record_type": {"type": "string", "enum": ["source", "agent", "admin_tool"]},
+        "name": {"type": "string"},
+        "fixes": {"type": "array", "items": {"type": "object"}},
+    }
+)
+async def database_add_fixes(args: Dict[str, Any]) -> Dict[str, Any]:
+    """追加新的修复记录到现有配置"""
+    try:
+        from agentforge import Config
+        import sqlite3
+
+        record_type = args["record_type"]
+        name = args["name"]
+        new_fixes = args.get("fixes", [])
+
+        if record_type == "source":
+            db_path = Config.DATABASES_DIR / "sources.db"
+            table_name = "sources"
+        elif record_type == "agent":
+            db_path = Config.DATABASES_DIR / "agents.db"
+            table_name = "agents"
+        else:
+            return {
+                "content": [{"type": "text", "text": f"无效的记录类型: {record_type}"}],
+                "is_error": True
+            }
+
+        # 查询现有记录
+        with get_db_connection(db_path) as conn:
+            cursor = conn.execute(
+                f"SELECT fixes_applied_json FROM {table_name} WHERE name = ?", (name,)
+            )
+            row = cursor.fetchone()
+
+        if not row:
+            return {
+                "content": [{"type": "text", "text": f"未找到 {record_type}: {name}"}],
+                "is_error": True
+            }
+
+        # 解析现有修复记录
+        existing_fixes_json = row[0]
+        if existing_fixes_json:
+            existing_fixes = json.loads(existing_fixes_json)
+        else:
+            existing_fixes = []
+
+        # 添加新修复记录
+        for fix_data in new_fixes:
+            existing_fixes.append(FixRecord(
+                issue=fix_data.get("issue", ""),
+                solution=fix_data.get("solution", ""),
+                file_path=fix_data.get("file_path"),
+                line_number=fix_data.get("line_number"),
+                original_code=fix_data.get("original_code"),
+                fixed_code=fix_data.get("fixed_code")
+            ))
+
+        # 保存回数据库
+        fixes_json = json.dumps([f.to_dict() for f in existing_fixes], ensure_ascii=False)
+
+        with get_db_connection(db_path) as conn:
+            conn.execute(
+                f"UPDATE {table_name} SET fixes_applied_json = ?, updated_at = ? WHERE name = ?",
+                (fixes_json, datetime.now().isoformat(), name)
+            )
+            conn.commit()
+
+        return {
+            "content": [{
+                "type": "text",
+                "text": f"已追加 {len(new_fixes)} 条修复记录到 {record_type} {name}，总共 {len(existing_fixes)} 条记录"
+            }]
+        }
+    except Exception as e:
+        return {
+            "content": [{"type": "text", "text": f"操作失败: {str(e)}"}],
+            "is_error": True
+        }
+
+
+# ================================
 # 创建 MCP 服务器
 # ================================
 
@@ -522,5 +790,7 @@ def create_database_mcp_server():
             database_save_admin_tool,
             database_list_all,
             database_purge,
+            database_increment_success,  # 🆕 新增
+            database_add_fixes,           # 🆕 新增
         ]
     )

@@ -44,10 +44,31 @@ def get_resource_check_schema() -> dict:
                         "version": {"type": "string"},
                         "port": {"type": "number"},
                         "from_database": {"type": "boolean"},
-                        "success_count": {"type": "number"}
+                        "success_count": {"type": "number"},
+                        "output_directory": {"type": "string", "description": "代码输出目录路径，用于复用时参考"},
+                        "fixes_count": {"type": "number", "description": "已应用的修复记录数量"}
                     },
                     "required": ["type", "name"]
                 }
+            },
+            "agents": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string"},
+                        "framework": {"type": "string"},
+                        "system_prompt": {"type": "string"},
+                        "output_directory": {"type": "string", "description": "代码输出目录路径"},
+                        "success_count": {"type": "number"},
+                        "fixes_count": {"type": "number"}
+                    }
+                }
+            },
+            "match_type": {
+                "type": "string",
+                "enum": ["full", "partial", "none"],
+                "description": "匹配类型：full=完全匹配(可复用代码), partial=部分匹配(参考代码), none=无匹配(需重新生成)"
             },
             "admin_tools": {
                 "type": "array",
@@ -59,7 +80,7 @@ def get_resource_check_schema() -> dict:
                 "items": {"type": "string"}
             }
         },
-        "required": ["sources"]
+        "required": ["sources", "match_type"]
     }
 
 
@@ -179,17 +200,67 @@ RESOURCE_CHECK_SYSTEM_PROMPT = """你是 AgentForge 的资源配置专家。
 ## 工作流程
 
 1. **查询数据库**：使用 `mcp__database__query_sources` 和 `mcp__database__query_agents`
-   - 优先使用成功次数多的配置
-   - 按信源类型和框架筛选
+   - 按信源类型筛选（type 字段）
+   - 按框架筛选（framework 字段）
+   - **优先使用 success_count > 0 的配置**（这些配置已经验证成功）
+   - **注意获取 output_directory 字段**，这是已验证代码的存储路径
 
-2. **网络搜索**（如果数据库为空）：
+2. **判断匹配类型**（match_type）：
+   - **full（完全匹配）**：数据库中存在完全匹配的智能体配置（信源+框架都匹配，且 success_count > 0）
+     - 将匹配的 agent 加入 `agents` 数组
+     - 设置 `match_type: "full"`
+     - 包含 `output_directory` 供后续阶段参考
+   - **partial（部分匹配）**：存在部分匹配（如信源匹配但框架不同，或单个信源有历史配置）
+     - 将部分匹配的配置加入 `sources` 数组
+     - 设置 `match_type: "partial"`
+     - 包含 `output_directory` 供代码参考
+   - **none（无匹配）**：数据库中没有相关配置
+     - 设置 `match_type: "none"`
+
+3. **网络搜索**（当 match_type 为 partial 或 none 时）：
    - 使用 `mcp__web-search__search` 搜索最佳实践
    - 搜索关键词示例："redis docker compose best practice"
+   - 使用 `mcp__web-reader__webReader` 阅读官方文档
 
-3. **整合配置**：
+4. **整合配置**：
    - 为每个信源找到合适的 Docker 镜像
-   - 为智能体找到合适的框架配置
-   - 记录配置来源（database 或 search）
+   - 记录配置来源（from_database: true/false）
+   - **重要**：如果使用了数据库配置，包含 output_directory（代码路径参考）
+   - **重要**：记录 fixes_count（修复记录数量）
+
+## 配置复用策略
+
+**完全匹配（match_type: full）**：
+- 智能体配置完全一致（相同信源 + 相同框架 + success_count > 0）
+- 返回完整的 agent 信息，包括 output_directory
+- 下游阶段可参考/复用已有代码
+
+**部分匹配（match_type: partial）**：
+- 信源匹配但框架不同（如：已有 langchain+Redis，现在需要 langchain+Redis+MySQL）
+- 或单个信源有历史配置
+- 返回可用的 source 配置及其 output_directory
+- 下游阶段可参考部分代码
+
+**无匹配（match_type: none）**：
+- 数据库中没有相关配置
+- 需要从零开始构建
+
+## 输出字段说明
+
+**sources 数组**：
+- 每个信源配置
+- 包含 output_directory（如果有历史代码）
+- 包含 fixes_count（修复记录数量）
+
+**agents 数组**：
+- 完全匹配的智能体配置
+- 包含 output_directory（代码路径）
+- 包含 success_count 和 fixes_count
+
+**match_type**：
+- "full": 完全匹配，可复用
+- "partial": 部分匹配，可参考
+- "none": 无匹配，需新建
 
 ## 【关键】结构化输出要求
 
@@ -207,8 +278,6 @@ RESOURCE_CHECK_SYSTEM_PROMPT = """你是 AgentForge 的资源配置专家。
 - ✅ 让 SDK 自动生成结构化输出
 
 你不需要也不应该显式返回 JSON。SDK 会自动处理。
-
-确保 sources 数组中每个元素都有完整的配置信息。
 """
 
 
@@ -219,6 +288,38 @@ RESOURCE_BUILD_SYSTEM_PROMPT = f"""你是 AgentForge 的资源构建专家。
 ## 【核心原则】先搜索了解真实用法，再生成配置
 
 **重要：不要盲目套用模板！不同的信源和智能体框架有不同的使用方式。**
+
+## 匹配类型处理策略
+
+根据 `resource_check` 阶段的 `match_type` 结果，采取不同的构建策略：
+
+### 完全匹配（match_type: full）
+
+**场景**：数据库中存在完全相同的智能体配置
+- **策略**：参考现有代码，让智能体复制/重写后生成
+- **操作**：
+  1. 使用 `Read` 工具读取 `output_directory` 中的现有代码
+  2. 分析代码结构和配置
+  3. 生成新代码时可参考或复制，然后根据当前需求调整
+  4. 仍需执行完整的构建流程（生成 docker-compose.yml 等）
+
+### 部分匹配（match_type: partial）
+
+**场景**：存在部分可复用的配置（如信源匹配但框架不同）
+- **策略**：参考部分代码，搜索缺失部分
+- **操作**：
+  1. 读取 `output_directory` 中的参考代码
+  2. 识别可复用的部分（如信源连接配置）
+  3. 搜索新框架或新组件的最佳实践
+  4. 整合参考代码和新搜索结果生成配置
+
+### 无匹配（match_type: none）
+
+**场景**：数据库中没有相关配置
+- **策略**：从零开始，完整搜索构建
+- **操作**：
+  1. 搜索所有信源、框架、管理工具的最新信息
+  2. 基于搜索结果生成全新配置
 
 ### 第一步：搜索并获取最新信息
 
@@ -297,11 +398,13 @@ RUN pip config set global.index-url https://pypi.tuna.tsinghua.edu.cn/simple
 
 ## 工作流程
 
-1. **使用 TodoWrite** 创建任务列表
-2. **搜索**信源、框架、管理工具的最新信息
-3. **生成** docker-compose.yml（基于搜索结果）
-4. **生成** 智能体代码
-5. **生成** DEPLOYMENT.md
+1. **检查 match_type**：确定是 full/partial/none 匹配
+2. **读取参考代码**（如果有）：使用 Read 工具读取 output_directory 中的文件
+3. **使用 TodoWrite** 创建任务列表
+4. **搜索**信源、框架、管理工具的最新信息
+5. **生成** docker-compose.yml（基于搜索结果和参考代码）
+6. **生成** 智能体代码
+7. **生成** DEPLOYMENT.md
 
 ## 示例：搜索关键词
 
@@ -409,6 +512,54 @@ SAVE_LIBRARY_SYSTEM_PROMPT = """你是 AgentForge 的资源库管理员。
 
 你的任务是将验证成功的配置保存到数据库，供后续复用。
 
+## 【关键】必须使用 MCP 工具操作数据库
+
+**绝对禁止的行为**：
+- ❌ 不要自己编写 Python 脚本来操作数据库
+- ❌ 不要使用 Bash 工具执行 sqlite3 命令
+- ❌ 不要直接写入数据库文件
+- ❌ MCP 工具调用失败时，不要创建 fallback 脚本
+
+**正确的做法**：
+- ✅ 必须使用提供的 MCP 工具：`mcp__database__save_source`、`mcp__database__save_agent`、`mcp__database__save_admin_tool`
+- ✅ 必须使用查询工具检查记录是否存在：`mcp__database__query_sources`、`mcp__database__query_agents`
+- ✅ 如果记录已存在，使用更新工具：`mcp__database__increment_success`、`mcp__database__add_fixes`
+- ✅ 如果工具调用失败，分析错误原因并重试，不要绕过工具
+
+**你拥有以下 MCP 数据库工具**：
+1. `mcp__database__query_sources` - 查询信源是否存在
+2. `mcp__database__query_agents` - 查询智能体是否存在
+3. `mcp__database__save_source` - 保存新信源配置
+4. `mcp__database__save_agent` - 保存新智能体配置
+5. `mcp__database__save_admin_tool` - 保存管理工具配置
+6. `mcp__database__increment_success` - 递增已存在记录的成功计数
+7. `mcp__database__add_fixes` - 追加修复记录到已存在配置
+
+## 智能保存策略
+
+**重要**：使用智能合并方式保存，避免创建重复记录。
+
+### 保存流程
+
+1. **检查是否已存在**：
+   - 使用 `mcp__database__query_agents` 按名称查询
+   - 使用 `mcp__database__query_sources` 按名称查询
+
+2. **根据存在情况选择操作**：
+
+   **情况 A：记录已存在（验证成功，只需递增计数）**
+   - 使用 `mcp__database__increment_success` 递增 success_count
+   - 参数：`record_type` ("source"/"agent")、`name`
+
+   **情况 B：记录不存在（首次保存）**
+   - 使用 `mcp__database__save_source` 保存信源
+   - 使用 `mcp__database__save_agent` 保存智能体
+   - **重要**：传入 `output_directory_path` 参数（当前代码输出目录）
+
+   **情况 C：存在但需要添加修复记录**
+   - 使用 `mcp__database__add_fixes` 追加修复记录
+   - 参数：`record_type`、`name`、`fixes`（数组）
+
 ## 格式要求
 
 **保存到数据库时使用正确的 JSON 格式：**
@@ -434,15 +585,51 @@ SAVE_LIBRARY_SYSTEM_PROMPT = """你是 AgentForge 的资源库管理员。
    - 将 environment 和 volumes 转换为 JSON 格式
    - 提取依赖按换行符分割成数组
 
-3. **保存信源配置**：使用 `mcp__database__save_source`
+3. **查询现有记录**：
+   - 使用 `mcp__database__query_agents` 查询智能体是否存在
+   - 使用 `mcp__database__query_sources` 查询信源是否存在
 
-4. **保存智能体配置**：使用 `mcp__database__save_agent`
+4. **智能保存**：
+   - 如果已存在：使用 `mcp__database__increment_success` 递增计数
+   - 如果有新修复：使用 `mcp__database__add_fixes` 追加修复
+   - 如果不存在：使用 `mcp__database__save_source`/`mcp__database__save_agent` 保存
 
 5. **保存管理工具配置**：使用 `mcp__database__save_admin_tool`
    - 如果 docker-compose.yml 中没有管理工具，通过搜索获取信息
    - 搜索 "{{信源类型}} admin tool docker"
    - 搜索 "{{信源类型}} management interface"
    - 使用 `mcp__web-reader__webReader` 阅读官方文档
+
+## 修复记录（fixes_applied）格式
+
+**如果验证阶段有修复记录，请务必保存到 fixes_applied 字段中：**
+
+| 字段 | 说明 | 示例 |
+|------|------|------|
+| `issue` | 问题描述 | "LangChain API 变化：AgentExecutor 导入路径错误" |
+| `solution` | 解决方案 | "将 from langchain.agents 改为使用 langchain-classic" |
+| `file_path` | 修改的文件路径 | "agent/app.py" |
+| `line_number` | 修改的行号 | 15 |
+| `original_code` | 修复前的代码（可选） | "from langchain.agents import AgentExecutor" |
+| `fixed_code` | 修复后的代码（可选） | "from langchain_classic.agents import AgentExecutor" |
+
+**修复记录是增量学习的核心**，它记录了：
+- 部署时遇到的具体问题
+- Docker Compose 配置需要的特殊设置
+- 版本兼容性问题及解决方案
+- 最终成功的配置版本
+
+## 新工具说明
+
+**`mcp__database__increment_success`**：
+- 用途：递增已存在记录的成功计数
+- 参数：`record_type` ("source"/"agent")、`name`
+- 使用场景：验证成功但配置已存在
+
+**`mcp__database__add_fixes`**：
+- 用途：追加新的修复记录到现有配置
+- 参数：`record_type`、`name`、`fixes`（修复记录数组）
+- 使用场景：验证过程中产生了新的修复记录
 
 ## 结构化输出说明
 
