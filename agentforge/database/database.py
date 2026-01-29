@@ -275,8 +275,10 @@ class SourceDatabase(DatabaseManager):
         )
 
         docker_config = None
+        output_dir = None  # 从 docker_config_json 中提取
         if row["docker_config_json"]:
             docker_dict = self._deserialize_dict(row["docker_config_json"])
+            output_dir = docker_dict.get("output_directory_path")  # 提取 output_directory_path
             docker_config = DockerConfig(
                 base_image=docker_dict["base_image"],
                 dockerfile_content=docker_dict.get("dockerfile_content"),
@@ -285,7 +287,7 @@ class SourceDatabase(DatabaseManager):
                 volumes=docker_dict.get("volumes", []),
                 ports=docker_dict.get("ports", []),
                 healthcheck=docker_dict.get("healthcheck"),
-                output_directory_path=docker_dict.get("output_directory_path")
+                output_directory_path=output_dir
             )
 
         # 解析修复记录
@@ -293,12 +295,6 @@ class SourceDatabase(DatabaseManager):
         if row["fixes_applied_json"]:
             fixes_data = self._deserialize_list(row["fixes_applied_json"])
             fixes_applied = [FixRecord.from_dict(f) for f in fixes_data]
-
-        # 获取 output_directory_path (sqlite3.Row 需要特殊处理)
-        try:
-            output_dir = row["output_directory_path"]
-        except IndexError:
-            output_dir = None
 
         return Source(
             id=row["id"],
@@ -310,7 +306,7 @@ class SourceDatabase(DatabaseManager):
             tags=self._deserialize_list(row["tags_json"]),
             fixes_applied=fixes_applied,
             success_count=row["success_count"],
-            output_directory_path=output_dir,
+            output_directory_path=output_dir,  # 使用从 docker_config_json 提取的值
             created_at=datetime.fromisoformat(row["created_at"]),
             updated_at=datetime.fromisoformat(row["updated_at"])
         )
@@ -533,13 +529,15 @@ class AgentDatabase(DatabaseManager):
             )
 
         code_template = None
+        output_dir = None  # 从 code_template_json 中提取
         if row["code_template_json"]:
             template_dict = self._deserialize_dict(row["code_template_json"])
+            output_dir = template_dict.get("output_directory_path")  # 提取 output_directory_path
             code_template = CodeTemplate(
                 main_code=template_dict["main_code"],
                 requirements=template_dict["requirements"],
                 additional_files=template_dict.get("additional_files", {}),
-                output_directory_path=template_dict.get("output_directory_path")
+                output_directory_path=output_dir
             )
 
         # 解析修复记录
@@ -547,12 +545,6 @@ class AgentDatabase(DatabaseManager):
         if row["fixes_applied_json"]:
             fixes_data = self._deserialize_list(row["fixes_applied_json"])
             fixes_applied = [FixRecord.from_dict(f) for f in fixes_data]
-
-        # 获取 output_directory_path (sqlite3.Row 需要特殊处理)
-        try:
-            output_dir = row["output_directory_path"]
-        except IndexError:
-            output_dir = None
 
         return Agent(
             id=row["id"],
@@ -569,7 +561,7 @@ class AgentDatabase(DatabaseManager):
             status=AgentStatus(row["status"]),
             workflow_id=row["workflow_id"],
             success_count=row["success_count"],
-            output_directory_path=output_dir,
+            output_directory_path=output_dir,  # 使用从 code_template_json 提取的值
             created_at=datetime.fromisoformat(row["created_at"]),
             updated_at=datetime.fromisoformat(row["updated_at"])
         )

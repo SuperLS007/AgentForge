@@ -16,6 +16,7 @@ from claude_agent_sdk import (
     AssistantMessage,
     TextBlock,
     ResultMessage,
+    HookMatcher,
 )
 
 from agentforge import Config
@@ -307,11 +308,11 @@ class WorkflowEngine:
             stages_completed=self.workflow_context.stages_completed,
             stages_failed=self.workflow_context.stages_failed,
             error_message=self.workflow_context.error_message,
-            intent_analysis=json.loads(self.workflow_context.intent_analysis) if self.workflow_context.intent_analysis else None,
-            resource_check=json.loads(self.workflow_context.resource_check) if self.workflow_context.resource_check else None,
-            resource_build=json.loads(self.workflow_context.resource_build) if self.workflow_context.resource_build else None,
-            validation=json.loads(self.workflow_context.validation) if self.workflow_context.validation else None,
-            output_directory=json.loads(self.workflow_context.resource_build).get("output_dir") if self.workflow_context.resource_build else None
+            intent_analysis=self.workflow_context.intent_analysis,
+            resource_check=self.workflow_context.resource_check,
+            resource_build=self.workflow_context.resource_build,
+            validation=self.workflow_context.validation,
+            output_directory=self.workflow_context.resource_build.get("output_dir") if self.workflow_context.resource_build else None
         )
 
         get_workflow_database().save_snapshot(snapshot)
@@ -360,8 +361,8 @@ class WorkflowEngine:
             f"置信度: {intent_result.confidence}"
         )
 
-        # 保存原始结果
-        self.workflow_context.intent_analysis = safe_json_dumps(intent_result.__dict__, ensure_ascii=False)
+        # 保存原始结果（直接存储 dict，序列化在保存快照时处理）
+        self.workflow_context.intent_analysis = intent_result.__dict__
         self.workflow_context.stages_completed.append(stage_name)
 
         self.logger.end_stage("success", {"result": intent_result.__dict__})
@@ -455,8 +456,8 @@ class WorkflowEngine:
                 f"{len(resource_result.admin_tools)} 个管理工具"
             )
 
-        # 保存原始结果
-        self.workflow_context.resource_check = safe_json_dumps(resource_result.__dict__, ensure_ascii=False)
+        # 保存原始结果（直接存储 dict，序列化在保存快照时处理）
+        self.workflow_context.resource_check = resource_result.__dict__
         self.workflow_context.stages_completed.append(stage_name)
 
         self.logger.end_stage("success", {"sources": len(resource_result.sources)})
@@ -1127,8 +1128,8 @@ curl -X POST http://localhost:8000/api/chat \\
             container_logs=parsed_logs
         )
 
-        # 保存原始结果
-        self.workflow_context.validation = safe_json_dumps(validation_result.__dict__, ensure_ascii=False)
+        # 保存原始结果（直接存储 dict，序列化在保存快照时处理）
+        self.workflow_context.validation = validation_result.__dict__
         self.workflow_context.stages_completed.append(stage_name)
 
         self.logger.end_stage(
@@ -1257,13 +1258,6 @@ curl -X POST http://localhost:8000/api/chat \\
             resource_build_dict = self.workflow_context.resource_build
             if isinstance(resource_build_dict, dict):
                 output_dir = resource_build_dict.get("output_dir")
-            elif isinstance(resource_build_dict, str):
-                import json
-                try:
-                    resource_build_dict = json.loads(resource_build_dict)
-                    output_dir = resource_build_dict.get("output_dir")
-                except:
-                    pass
 
         prompt = f"""将验证成功的配置保存到数据库：
 
@@ -1318,8 +1312,8 @@ curl -X POST http://localhost:8000/api/chat \\
 
         self.logger.log_info(f"已保存 {len(save_result.items)} 个配置到数据库")
 
-        # 保存原始结果 - 使用 safe_json_dumps 处理 datetime
-        self.workflow_context.save_library = safe_json_dumps(save_result.__dict__, ensure_ascii=False)
+        # 保存原始结果（直接存储 dict，序列化在保存快照时处理）
+        self.workflow_context.save_library = save_result.__dict__
         self.workflow_context.stages_completed.append(stage_name)
 
         self.logger.end_stage("success", {"saved": save_result.saved, "items": len(save_result.items)})
@@ -1434,8 +1428,8 @@ curl -X POST http://localhost:8000/api/chat \\
             return {}
 
         return {
-            "PreToolUse": [{"hooks": [pre_tool_hook]}],
-            "PostToolUse": [{"hooks": [post_tool_hook]}]
+            "PreToolUse": [HookMatcher(hooks=[pre_tool_hook])],
+            "PostToolUse": [HookMatcher(hooks=[post_tool_hook])]
         }
 
     async def _execute_agent_with_structured_output(

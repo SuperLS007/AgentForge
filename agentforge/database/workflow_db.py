@@ -13,6 +13,27 @@ from typing import Optional, List, Dict, Any
 from agentforge import Config
 
 
+def safe_json_dumps(obj: Any, ensure_ascii: bool = False) -> str:
+    """
+    安全的 JSON 序列化，处理 datetime 等不可序列化的对象
+    """
+    def serialize(obj):
+        if isinstance(obj, datetime):
+            return obj.isoformat()
+        elif hasattr(obj, '__dict__'):
+            return obj.__dict__
+        elif hasattr(obj, 'model_dump'):
+            return obj.model_dump()
+        elif isinstance(obj, (list, tuple)):
+            return [serialize(item) for item in obj]
+        elif isinstance(obj, dict):
+            return {k: serialize(v) for k, v in obj.items()}
+        else:
+            return obj
+
+    return json.dumps(serialize(obj), ensure_ascii=ensure_ascii)
+
+
 @dataclass
 class WorkflowSnapshot:
     """工作流快照"""
@@ -85,15 +106,15 @@ class WorkflowDatabase:
                 snapshot.workflow_id,
                 snapshot.user_input,
                 snapshot.current_stage,
-                json.dumps(snapshot.stages_completed, ensure_ascii=False),
-                json.dumps(snapshot.stages_failed, ensure_ascii=False),
+                safe_json_dumps(snapshot.stages_completed, ensure_ascii=False),
+                safe_json_dumps(snapshot.stages_failed, ensure_ascii=False),
                 snapshot.error_message,
                 snapshot.created_at.isoformat(),
                 snapshot.updated_at.isoformat(),
-                json.dumps(snapshot.intent_analysis, ensure_ascii=False) if snapshot.intent_analysis else None,
-                json.dumps(snapshot.resource_check, ensure_ascii=False) if snapshot.resource_check else None,
-                json.dumps(snapshot.resource_build, ensure_ascii=False) if snapshot.resource_build else None,
-                json.dumps(snapshot.validation, ensure_ascii=False) if snapshot.validation else None,
+                safe_json_dumps(snapshot.intent_analysis, ensure_ascii=False) if snapshot.intent_analysis else None,
+                safe_json_dumps(snapshot.resource_check, ensure_ascii=False) if snapshot.resource_check else None,
+                safe_json_dumps(snapshot.resource_build, ensure_ascii=False) if snapshot.resource_build else None,
+                safe_json_dumps(snapshot.validation, ensure_ascii=False) if snapshot.validation else None,
                 snapshot.output_directory
             ))
 
