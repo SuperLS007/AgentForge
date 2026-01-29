@@ -46,7 +46,9 @@ def get_resource_check_schema() -> dict:
                         "from_database": {"type": "boolean"},
                         "success_count": {"type": "number"},
                         "output_directory": {"type": "string", "description": "代码输出目录路径，用于复用时参考"},
-                        "fixes_count": {"type": "number", "description": "已应用的修复记录数量"}
+                        "fixes_count": {"type": "number", "description": "已应用的修复记录数量"},
+                        "id": {"type": "string", "description": "信源 ID，用于查找关联的管理工具"},
+                        "fixes_applied": {"type": "array", "items": {"type": "object"}, "description": "修复记录详情"}
                     },
                     "required": ["type", "name"]
                 }
@@ -65,19 +67,37 @@ def get_resource_check_schema() -> dict:
                     }
                 }
             },
+            "admin_tools": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string"},
+                        "type": {"type": "string"},
+                        "docker_image": {"type": "string"},
+                        "from_database": {"type": "boolean"},
+                        "success_count": {"type": "number"},
+                        "output_directory": {"type": "string"},
+                        "source_id": {"type": "string"},
+                        "access_url": {"type": "string"},
+                        "description": {"type": "string"}
+                    }
+                }
+            },
             "match_type": {
                 "type": "string",
                 "enum": ["full", "partial", "none"],
                 "description": "匹配类型：full=完全匹配(可复用代码), partial=部分匹配(参考代码), none=无匹配(需重新生成)"
             },
-            "admin_tools": {
-                "type": "array",
-                "items": {"type": "object"}
-            },
             "framework": {"type": "string"},
             "search_results": {
                 "type": "array",
                 "items": {"type": "string"}
+            },
+            "same_framework_agents": {
+                "type": "array",
+                "items": {"type": "object"},
+                "description": "同框架参考智能体（即使信源不同也可参考架构）"
             }
         },
         "required": ["sources", "match_type"]
@@ -180,14 +200,14 @@ INTENT_SYSTEM_PROMPT = f"""你是 AgentForge 的意图分析专家。
 你已通过 `output_format` 配置启用了结构化输出。SDK 会自动验证你的返回值是否符合 JSON Schema。
 
 **绝对禁止的行为（会导致结构化输出失败）：**
-- ❌ 不要说"分析完成"
-- ❌ 不要添加任何总结或说明
-- ❌ 不要输出任何形式的 JSON
-- ❌ 不要输出任何表情符号或符号
+- 不要说"分析完成"
+- 不要添加任何总结或说明
+- 不要输出任何形式的 JSON
+- 不要输出任何表情符号或符号
 
 **正确的做法：**
-- ✅ 直接完成分析
-- ✅ 让 SDK 自动生成结构化输出
+- 直接完成分析
+- 让 SDK 自动生成结构化输出
 
 你不需要也不应该显式返回 JSON。SDK 会自动处理。
 """
@@ -203,17 +223,17 @@ RESOURCE_CHECK_SYSTEM_PROMPT = """你是 AgentForge 的资源配置专家。
    - 按信源类型筛选（type 字段）
    - 按框架筛选（framework 字段）
    - **优先使用 success_count > 0 的配置**（这些配置已经验证成功）
-   - **注意获取 output_directory 字段**，这是已验证代码的存储路径
+   - **关键：工具返回的文本中包含 output_directory 字段，必须提取这个实际路径！**
 
 2. **判断匹配类型**（match_type）：
    - **full（完全匹配）**：数据库中存在完全匹配的智能体配置（信源+框架都匹配，且 success_count > 0）
      - 将匹配的 agent 加入 `agents` 数组
+     - **必须从工具返回中提取实际的 output_directory 路径（通常是 /mnt/c/.../data/output/wf_... 格式）**
      - 设置 `match_type: "full"`
-     - 包含 `output_directory` 供后续阶段参考
    - **partial（部分匹配）**：存在部分匹配（如信源匹配但框架不同，或单个信源有历史配置）
      - 将部分匹配的配置加入 `sources` 数组
+     - **必须从工具返回中提取实际的 output_directory 路径**
      - 设置 `match_type: "partial"`
-     - 包含 `output_directory` 供代码参考
    - **none（无匹配）**：数据库中没有相关配置
      - 设置 `match_type: "none"`
 
@@ -225,15 +245,15 @@ RESOURCE_CHECK_SYSTEM_PROMPT = """你是 AgentForge 的资源配置专家。
 4. **整合配置**：
    - 为每个信源找到合适的 Docker 镜像
    - 记录配置来源（from_database: true/false）
-   - **重要**：如果使用了数据库配置，包含 output_directory（代码路径参考）
+   - **重要**：如果使用了数据库配置，包含实际的 output_directory（代码路径参考）
    - **重要**：记录 fixes_count（修复记录数量）
 
 ## 配置复用策略
 
 **完全匹配（match_type: full）**：
 - 智能体配置完全一致（相同信源 + 相同框架 + success_count > 0）
-- 返回完整的 agent 信息，包括 output_directory
-- 下游阶段可参考/复用已有代码
+- 返回完整的 agent 信息，**必须包含实际的 output_directory 路径**
+- 下游阶段将直接复制源码，跳过生成流程（拿来即用！）
 
 **部分匹配（match_type: partial）**：
 - 信源匹配但框架不同（如：已有 langchain+Redis，现在需要 langchain+Redis+MySQL）
@@ -267,15 +287,15 @@ RESOURCE_CHECK_SYSTEM_PROMPT = """你是 AgentForge 的资源配置专家。
 你已通过 `output_format` 配置启用了结构化输出。SDK 会自动验证你的返回值是否符合 JSON Schema。
 
 **绝对禁止的行为（会导致结构化输出失败）：**
-- ❌ 不要说"配置查找完成"
-- ❌ 不要添加任何总结或说明
-- ❌ 不要输出任何形式的 JSON
-- ❌ 不要在完成工具调用后输出任何文本
+- 不要说"配置查找完成"
+- 不要添加任何总结或说明
+- 不要输出任何形式的 JSON
+- 不要在完成工具调用后输出任何文本
 
 **正确的做法：**
-- ✅ 只使用 MCP 工具和搜索工具
-- ✅ 完成所有工具调用后，直接结束
-- ✅ 让 SDK 自动生成结构化输出
+- 只使用 MCP 工具和搜索工具
+- 完成所有工具调用后，直接结束
+- 让 SDK 自动生成结构化输出
 
 你不需要也不应该显式返回 JSON。SDK 会自动处理。
 """
@@ -291,7 +311,7 @@ RESOURCE_BUILD_SYSTEM_PROMPT = f"""你是 AgentForge 的资源构建专家。
 
 ## 匹配类型处理策略
 
-根据 `resource_check` 阶段的 `match_type` 结果，采取不同的构建策略：
+根据 `resource_check` 阶段的 `match_type` 结果和提供的参考信息，采取不同的构建策略：
 
 ### 完全匹配（match_type: full）
 
@@ -303,23 +323,48 @@ RESOURCE_BUILD_SYSTEM_PROMPT = f"""你是 AgentForge 的资源构建专家。
   3. 生成新代码时可参考或复制，然后根据当前需求调整
   4. 仍需执行完整的构建流程（生成 docker-compose.yml 等）
 
-### 部分匹配（match_type: partial）
+### 部分匹配（match_type: partial）增强
 
-**场景**：存在部分可复用的配置（如信源匹配但框架不同）
-- **策略**：参考部分代码，搜索缺失部分
-- **操作**：
-  1. 读取 `output_directory` 中的参考代码
-  2. 识别可复用的部分（如信源连接配置）
-  3. 搜索新框架或新组件的最佳实践
+**场景**：存在部分可复用的配置
+
+**充分利用参考资源**：
+- **匹配的信源配置**：
+  - 直接使用已验证的 Docker 镜像、端口配置
+  - 参考信源连接代码
+  - 注意 `历史修复` 信息，避免重复相同的错误
+
+- **可用的管理工具**：
+  - 参考已验证的管理工具配置
+  - 直接使用相同的管理工具设置（如 phpMyAdmin for MySQL）
+
+- **同框架参考智能体**：
+  - 即使信源不同，代码结构可以复用
+  - 参考智能体的 FastAPI 接口设计
+  - 参考错误处理、日志记录等通用模式
+
+**操作步骤**：
+  1. 使用 `Read` 工具读取所有参考代码路径中的文件
+  2. 识别可复用的部分：
+     - 信源配置：Docker 镜像、端口、环境变量
+     - 智能体架构：app.py 结构、路由设计
+     - 管理工具：已验证的工具配置
+  3. 搜索缺失部分的最新实践
   4. 整合参考代码和新搜索结果生成配置
 
-### 无匹配（match_type: none）
+### 无匹配（match_type: none）增强
 
-**场景**：数据库中没有相关配置
-- **策略**：从零开始，完整搜索构建
-- **操作**：
-  1. 搜索所有信源、框架、管理工具的最新信息
-  2. 基于搜索结果生成全新配置
+**场景**：数据库中没有匹配的信源配置
+
+**仍可利用的资源**：
+- 如果提供了 `同框架参考智能体`：
+  - 代码结构可以完全复用
+  - 只需要调整信源连接部分
+  - 参考 API 接口设计、错误处理等通用模式
+
+**操作**：
+  1. 如果有同框架参考，先读取参考代码了解架构
+  2. 搜索新信源的部署和连接方式
+  3. 基于参考代码架构 + 新信源配置生成新代码
 
 ### 第一步：搜索并获取最新信息
 
@@ -515,16 +560,16 @@ SAVE_LIBRARY_SYSTEM_PROMPT = """你是 AgentForge 的资源库管理员。
 ## 【关键】必须使用 MCP 工具操作数据库
 
 **绝对禁止的行为**：
-- ❌ 不要自己编写 Python 脚本来操作数据库
-- ❌ 不要使用 Bash 工具执行 sqlite3 命令
-- ❌ 不要直接写入数据库文件
-- ❌ MCP 工具调用失败时，不要创建 fallback 脚本
+- 不要自己编写 Python 脚本来操作数据库
+- 不要使用 Bash 工具执行 sqlite3 命令
+- 不要直接写入数据库文件
+- MCP 工具调用失败时，不要创建 fallback 脚本
 
 **正确的做法**：
-- ✅ 必须使用提供的 MCP 工具：`mcp__database__save_source`、`mcp__database__save_agent`、`mcp__database__save_admin_tool`
-- ✅ 必须使用查询工具检查记录是否存在：`mcp__database__query_sources`、`mcp__database__query_agents`
-- ✅ 如果记录已存在，使用更新工具：`mcp__database__increment_success`、`mcp__database__add_fixes`
-- ✅ 如果工具调用失败，分析错误原因并重试，不要绕过工具
+- 必须使用提供的 MCP 工具：`mcp__database__save_source`、`mcp__database__save_agent`、`mcp__database__save_admin_tool`
+- 必须使用查询工具检查记录是否存在：`mcp__database__query_sources`、`mcp__database__query_agents`
+- 如果记录已存在，使用更新工具：`mcp__database__increment_success`、`mcp__database__add_fixes`
+- 如果工具调用失败，分析错误原因并重试，不要绕过工具
 
 **你拥有以下 MCP 数据库工具**：
 1. `mcp__database__query_sources` - 查询信源是否存在

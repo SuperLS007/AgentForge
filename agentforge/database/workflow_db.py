@@ -80,7 +80,7 @@ class WorkflowDatabase:
                 (workflow_id, user_input, current_stage, stages_completed, stages_failed,
                  error_message, created_at, updated_at, intent_analysis, resource_check,
                  resource_build, validation, output_directory)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 snapshot.workflow_id,
                 snapshot.user_input,

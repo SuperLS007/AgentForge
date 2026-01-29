@@ -247,6 +247,22 @@ class ResourceConfig:
     success_count: int = 0
     output_directory: Optional[str] = None  # 代码输出目录路径，用于复用时参考
     fixes_count: int = 0  # 修复记录数量
+    fixes_applied: List[FixRecord] = field(default_factory=list)  # 🆕 修复记录详情，供 build 阶段学习
+    id: Optional[str] = None  # 🆕 信源 ID，用于查找关联的管理工具
+
+
+@dataclass
+class AdminToolConfig:  # 🆕 新增：管理工具配置（用于参考）
+    """管理工具配置（用于资源检查阶段传递参考信息）"""
+    name: str
+    type: str  # AdminToolType enum value
+    docker_image: Optional[str] = None
+    from_database: bool = False
+    success_count: int = 0
+    output_directory: Optional[str] = None  # 代码输出目录路径
+    source_id: Optional[str] = None  # 关联的信源 ID
+    access_url: Optional[str] = None  # 访问地址
+    description: Optional[str] = None
 
 
 @dataclass
@@ -254,10 +270,11 @@ class ResourceCheckResult:
     """资源检查结果"""
     sources: List[ResourceConfig] = field(default_factory=list)
     agents: List[Dict[str, Any]] = field(default_factory=list)  # 🆕 改为数组，支持多个参考智能体
-    admin_tools: List[Dict[str, Any]] = field(default_factory=list)
+    admin_tools: List[AdminToolConfig] = field(default_factory=list)  # 🆕 改为明确类型
     framework: str = "langchain"  # 智能体使用的框架
     search_results: List[str] = field(default_factory=list)  # 搜索结果列表
     match_type: str = "none"  # 🆕 匹配类型: full=完全匹配, partial=部分匹配, none=无匹配
+    same_framework_agents: List[Dict[str, Any]] = field(default_factory=list)  # 🆕 同框架参考智能体（即使信源不同也可参考架构）
 
 
 # ================================

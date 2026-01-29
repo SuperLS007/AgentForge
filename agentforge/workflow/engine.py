@@ -8,7 +8,7 @@ import uuid
 import json
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from claude_agent_sdk import (
     ClaudeSDKClient,
@@ -422,10 +422,38 @@ class WorkflowEngine:
             raise ValueError(error_msg)
 
         resource_result = ResourceCheckResult(**result)
-        self.logger.log_info(
-            f"资源检查完成: {len(resource_result.sources)} 个信源, "
-            f"{len(resource_result.admin_tools)} 个管理工具"
-        )
+
+        # 增强：收集同框架参考智能体
+        if intent.framework_preference and intent.framework_preference != "auto":
+            from agentforge.database.database import DatabaseFactory
+            agent_db = DatabaseFactory.get_agent_database()
+
+            # 查询同框架的所有智能体
+            same_framework = agent_db.find_by_framework(intent.framework_preference)
+
+            # 转换为字典格式并过滤掉当前已包含的
+            for agent in same_framework:
+                agent_dict = {
+                    "name": agent.name,
+                    "framework": agent.framework.value,
+                    "sources": [],  # TODO: 可以从 source_db 获取名称
+                    "output_directory": agent.output_directory_path,
+                    "success_count": agent.success_count
+                }
+                # 避免重复添加
+                if not any(a.get('name') == agent_dict['name'] for a in resource_result.same_framework_agents):
+                    resource_result.same_framework_agents.append(agent_dict)
+
+            self.logger.log_info(
+                f"资源检查完成: {len(resource_result.sources)} 个信源, "
+                f"{len(resource_result.admin_tools)} 个管理工具, "
+                f"{len(resource_result.same_framework_agents)} 个同框架参考"
+            )
+        else:
+            self.logger.log_info(
+                f"资源检查完成: {len(resource_result.sources)} 个信源, "
+                f"{len(resource_result.admin_tools)} 个管理工具"
+            )
 
         # 保存原始结果
         self.workflow_context.resource_check = safe_json_dumps(resource_result.__dict__, ensure_ascii=False)
@@ -449,6 +477,52 @@ class WorkflowEngine:
         # 创建输出目录
         output_dir = Config.OUTPUT_DIR / f"wf_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{self.workflow_context.workflow_id[:8]}"
         output_dir.mkdir(parents=True, exist_ok=True)
+
+        # 完全匹配时直接复制源码（拿来即用）
+        match_type = getattr(resources, 'match_type', 'none')
+        if match_type == "full" and resources.agents:
+            agent = resources.agents[0]  # 完全匹配的第一个智能体
+            source_output_dir = agent.get('output_directory', '') if isinstance(agent, dict) else getattr(agent, 'output_directory', '')
+
+            if source_output_dir:
+                source_path = Path(source_output_dir)
+                # 检查源码路径是否存在
+                if source_path.exists() and (source_path / "docker-compose.yml").exists():
+                    self.logger.log_info(f"完全匹配，直接复制源码: {source_output_dir} -> {output_dir}")
+
+                    # 复制所有文件
+                    import shutil
+                    try:
+                        # 复制所有文件和目录
+                        for item in source_path.iterdir():
+                            if item.is_file():
+                                shutil.copy2(item, output_dir / item.name)
+                            elif item.is_dir():
+                                shutil.copytree(item, output_dir / item.name, dirs_exist_ok=True)
+
+                        self.logger.log_info(f"源码复制完成！跳过生成流程，直接进入验证阶段")
+
+                        # 构建结果
+                        build_result = BuildResult(
+                            output_directory=str(output_dir),
+                            docker_compose_path=str(output_dir / "docker-compose.yml"),
+                            sources_built=[],
+                            admin_tools_built=[],
+                            agent_built={
+                                "directory": str(output_dir / "agent" if (output_dir / "agent").exists() else output_dir),
+                                "files": [f.name for f in (output_dir / "agent").iterdir()] if (output_dir / "agent").exists() else []
+                            }
+                        )
+
+                        self.workflow_context.resource_build = {"output_dir": str(output_dir), "copied": True}
+                        self.workflow_context.stages_completed.append(stage_name)
+                        self.logger.end_stage("success", {"copied_from": source_output_dir})
+                        return build_result
+
+                    except Exception as e:
+                        self.logger.log_warning(f"源码复制失败: {e}，将走生成流程")
+                else:
+                    self.logger.log_warning(f"源码路径不存在或无效: {source_output_dir}，将走生成流程")
 
         options = self._create_agent_options(
             stage=stage_name,
@@ -479,48 +553,16 @@ class WorkflowEngine:
         if intent.framework_preference:
             search_hints.append(f"- {intent.framework_preference} 框架的官方文档和示例")
 
-        # 获取 match_type 和 agents 信息
+        # 获取 match_type 和相关信息
         match_type = getattr(resources, 'match_type', 'none')
         agents = getattr(resources, 'agents', [])
+        admin_tools = getattr(resources, 'admin_tools', [])
+        same_framework_agents = getattr(resources, 'same_framework_agents', [])
 
-        # 构建参考代码信息
-        reference_code_info = ""
-        if match_type == "full" and agents:
-            reference_code_info = "\n## 【完全匹配】可复用的现有代码\n\n"
-            reference_code_info += f"数据库中存在完全匹配的智能体配置，可以参考现有代码：\n\n"
-            for agent in agents:
-                if isinstance(agent, dict):
-                    agent_name = agent.get('name', 'unknown')
-                    output_dir = agent.get('output_directory', '')
-                    framework = agent.get('framework', '')
-                else:
-                    agent_name = getattr(agent, 'name', 'unknown')
-                    output_dir = getattr(agent, 'output_directory', '')
-                    framework = getattr(agent, 'framework', '')
-                reference_code_info += f"- **智能体名称**: {agent_name}\n"
-                reference_code_info += f"  - **框架**: {framework}\n"
-                reference_code_info += f"  - **代码路径**: {output_dir}\n"
-                if output_dir:
-                    reference_code_info += f"  - **操作**: 使用 Read 工具读取 {output_dir} 中的文件，参考或复制代码结构\n\n"
-        elif match_type == "partial":
-            reference_code_info = "\n## 【部分匹配】可参考的现有代码\n\n"
-            reference_code_info += f"数据库中存在部分匹配的配置，可以参考部分代码：\n\n"
-            for source in resources.sources:
-                if isinstance(source, dict):
-                    source_name = source.get('name', 'unknown')
-                    output_dir = source.get('output_directory', '')
-                    from_db = source.get('from_database', False)
-                else:
-                    source_name = getattr(source, 'name', 'unknown')
-                    output_dir = getattr(source, 'output_directory', '')
-                    from_db = getattr(source, 'from_database', False)
-                if from_db and output_dir:
-                    reference_code_info += f"- **信源**: {source_name}\n"
-                    reference_code_info += f"  - **代码路径**: {output_dir}\n"
-                    reference_code_info += f"  - **操作**: 可参考该信源的配置和连接代码\n\n"
-        elif match_type == "none":
-            reference_code_info = "\n## 【无匹配】需要从零构建\n\n"
-            reference_code_info += "数据库中没有匹配的配置，需要从零开始搜索并生成。\n"
+        # 增强的参考代码信息构建
+        reference_code_info = self._build_reference_code_info(
+            match_type, resources.sources, agents, admin_tools, same_framework_agents
+        )
 
         prompt = f"""根据以下信息生成智能体部署文件：
 
@@ -613,6 +655,156 @@ class WorkflowEngine:
 
         self.logger.end_stage("success", {"output_dir": str(output_dir)})
         return build_result
+
+    def _build_reference_code_info(
+        self,
+        match_type: str,
+        sources: List,
+        agents: List,
+        admin_tools: List,
+        same_framework_agents: List
+    ) -> str:
+        """构建参考代码信息（增强版）"""
+        info = ""
+
+        if match_type == "full" and agents:
+            info = "\n## 【完全匹配】可复用的现有代码\n\n"
+            info += f"数据库中存在完全匹配的智能体配置，可以参考现有代码：\n\n"
+            for agent in agents:
+                if isinstance(agent, dict):
+                    agent_name = agent.get('name', 'unknown')
+                    agent_output_dir = agent.get('output_directory', '')
+                    framework = agent.get('framework', '')
+                    success_count = agent.get('success_count', 0)
+                else:
+                    agent_name = getattr(agent, 'name', 'unknown')
+                    agent_output_dir = getattr(agent, 'output_directory', '')
+                    framework = getattr(agent, 'framework', '')
+                    success_count = getattr(agent, 'success_count', 0)
+                info += f"- **智能体名称**: {agent_name}\n"
+                info += f"  - **框架**: {framework}\n"
+                info += f"  - **成功次数**: {success_count}\n"
+                info += f"  - **代码路径**: {agent_output_dir}\n"
+                if agent_output_dir:
+                    info += f"  - **操作**: 使用 Read 工具读取 {agent_output_dir} 中的文件，参考或复制代码结构\n\n"
+
+        elif match_type == "partial":
+            info = "\n## 【部分匹配】可复用的现有资源\n\n"
+            info += f"数据库中存在部分匹配的配置，请充分利用以下资源：\n\n"
+
+            # 1. 匹配上的信源
+            if sources:
+                info += "### 📦 匹配的信源配置\n\n"
+                for source in sources:
+                    if isinstance(source, dict):
+                        source_name = source.get('name', 'unknown')
+                        source_type = source.get('type', '')
+                        source_output_dir = source.get('output_directory', '')
+                        from_db = source.get('from_database', False)
+                        docker_image = source.get('docker_image', '')
+                        port = source.get('port', '')
+                        success_count = source.get('success_count', 0)
+                        fixes_count = source.get('fixes_count', 0)
+                        fixes_applied = source.get('fixes_applied', [])
+                    else:
+                        source_name = getattr(source, 'name', 'unknown')
+                        source_type = getattr(source, 'type', '')
+                        source_output_dir = getattr(source, 'output_directory', '')
+                        from_db = getattr(source, 'from_database', False)
+                        docker_image = getattr(source, 'docker_image', '')
+                        port = getattr(source, 'port', '')
+                        success_count = getattr(source, 'success_count', 0)
+                        fixes_count = getattr(source, 'fixes_count', 0)
+                        fixes_applied = getattr(source, 'fixes_applied', [])
+
+                    info += f"- **{source_name}** ({source_type})\n"
+                    info += f"  - Docker镜像: {docker_image}\n"
+                    if port:
+                        info += f"  - 端口: {port}\n"
+                    info += f"  - 成功次数: {success_count}\n"
+                    if source_output_dir:
+                        info += f"  - 代码路径: {source_output_dir}\n"
+                        info += f"  - 操作: 使用 Read 工具读取参考\n"
+                    if fixes_count > 0:
+                        info += f"  - ⚠️ 历史修复: {fixes_count} 条 (注意避免重复错误)\n"
+                        for fix in fixes_applied[:3]:  # 最多显示 3 条
+                            issue = getattr(fix, 'issue', str(fix))
+                            info += f"    - {issue[:80]}...\n"
+                    info += "\n"
+
+            # 2. 匹配上的管理工具 🆕
+            if admin_tools:
+                info += "### 🔧 可用的管理工具\n\n"
+                for tool in admin_tools:
+                    if isinstance(tool, dict):
+                        tool_name = tool.get('name', 'unknown')
+                        tool_type = tool.get('type', '')
+                        tool_output_dir = tool.get('output_directory', '')
+                        access_url = tool.get('access_url', '')
+                        success_count = tool.get('success_count', 0)
+                    else:
+                        tool_name = getattr(tool, 'name', 'unknown')
+                        tool_type = getattr(tool, 'type', '')
+                        tool_output_dir = getattr(tool, 'output_directory', '')
+                        access_url = getattr(tool, 'access_url', '')
+                        success_count = getattr(tool, 'success_count', 0)
+
+                    info += f"- **{tool_name}** ({tool_type})\n"
+                    if access_url:
+                        info += f"  - 访问方式: {access_url}\n"
+                    info += f"  - 成功次数: {success_count}\n"
+                    if tool_output_dir:
+                        info += f"  - 代码路径: {tool_output_dir}\n"
+                    info += "\n"
+
+            # 3. 同框架参考案例 🆕
+            if same_framework_agents:
+                info += "### 🤖 同框架参考智能体\n\n"
+                info += f"以下使用相同框架的智能体可供参考架构设计:\n\n"
+                for agent in same_framework_agents[:5]:  # 最多显示 5 个
+                    if isinstance(agent, dict):
+                        agent_name = agent.get('name', 'unknown')
+                        framework = agent.get('framework', '')
+                        agent_output_dir = agent.get('output_directory', '')
+                        agent_sources = agent.get('sources', [])
+                        success_count = agent.get('success_count', 0)
+                    else:
+                        agent_name = getattr(agent, 'name', 'unknown')
+                        framework = getattr(agent, 'framework', '')
+                        agent_output_dir = getattr(agent, 'output_directory', '')
+                        agent_sources = getattr(agent, 'sources', [])
+                        success_count = getattr(agent, 'success_count', 0)
+
+                    info += f"- **{agent_name}**\n"
+                    info += f"  - 框架: {framework}\n"
+                    if agent_sources:
+                        info += f"  - 信源: {', '.join(agent_sources)}\n"
+                    info += f"  - 成功次数: {success_count}\n"
+                    if agent_output_dir:
+                        info += f"  - 代码路径: {agent_output_dir}\n"
+                    info += "\n"
+
+        elif match_type == "none":
+            info = "\n## 【无匹配】需要从零构建\n\n"
+            info += "数据库中没有匹配的配置，需要从零开始搜索和生成。\n"
+
+            # 即使无匹配，也提供同框架参考
+            if same_framework_agents:
+                info += "\n### 🤖 同框架参考智能体\n\n"
+                info += f"虽然没有信源匹配，但以下使用相同框架的智能体可供参考代码结构:\n\n"
+                for agent in same_framework_agents[:3]:  # 最多显示 3 个
+                    if isinstance(agent, dict):
+                        agent_name = agent.get('name', 'unknown')
+                        agent_output_dir = agent.get('output_directory', '')
+                        framework = agent.get('framework', '')
+                    else:
+                        agent_name = getattr(agent, 'name', 'unknown')
+                        agent_output_dir = getattr(agent, 'output_directory', '')
+                        framework = getattr(agent, 'framework', '')
+
+                    info += f"- **{agent_name}** ({framework}): {agent_output_dir}\n"
+
+        return info
 
     async def _stage_validation(self, build: BuildResult) -> ValidationResult:
         """阶段 4: 验证 - 不使用结构化输出，从文本中解析验证结果"""

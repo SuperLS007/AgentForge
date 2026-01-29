@@ -206,7 +206,7 @@ async def database_query_sources(args: Dict[str, Any]) -> Dict[str, Any]:
                 "port": source.config.port,
                 "success_count": source.success_count,
                 "fixes_count": len(source.fixes_applied),
-                "output_directory": source.output_directory_path,  # 🆕 新增
+                "output_directory": source.output_directory_path,  # 新增
                 "tags": source.tags
             })
 
@@ -422,8 +422,8 @@ async def database_query_agents(args: Dict[str, Any]) -> Dict[str, Any]:
                 "success_count": agent.success_count,
                 "fixes_count": len(agent.fixes_applied),
                 "status": agent.status.value,
-                "output_directory": agent.output_directory_path,  # 🆕 新增
-                "source_ids": agent.source_ids  # 🆕 新增：关联的信源
+                "output_directory": agent.output_directory_path,  # 新增
+                "source_ids": agent.source_ids  # 新增：关联的信源
             })
 
         return {
@@ -790,7 +790,7 @@ def create_database_mcp_server():
             database_save_admin_tool,
             database_list_all,
             database_purge,
-            database_increment_success,  # 🆕 新增
-            database_add_fixes,           # 🆕 新增
+            database_increment_success,  # 新增
+            database_add_fixes,           # 新增
         ]
     )

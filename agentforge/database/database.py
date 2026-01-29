@@ -172,6 +172,46 @@ class SourceDatabase(DatabaseManager):
 
             return self._row_to_source(row)
 
+    def find_by_type(self, source_type: str) -> Optional[Source]:
+        """🆕 根据类型查找信源（按成功次数排序，返回最佳匹配）"""
+        with get_db_connection(self.db_path) as conn:
+            cursor = conn.execute(
+                "SELECT * FROM sources WHERE type = ? ORDER BY success_count DESC LIMIT 1",
+                (source_type,)
+            )
+            row = cursor.fetchone()
+
+            if not row:
+                return None
+
+            return self._row_to_source(row)
+
+    def find_all_by_type(self, source_type: str) -> List[Source]:
+        """🆕 根据类型查找所有信源"""
+        with get_db_connection(self.db_path) as conn:
+            cursor = conn.execute(
+                "SELECT * FROM sources WHERE type = ? ORDER BY success_count DESC",
+                (source_type,)
+            )
+            rows = cursor.fetchall()
+
+            return [self._row_to_source(row) for row in rows]
+
+    def find_all_by_types(self, source_types: List[str]) -> List[Source]:
+        """🆕 根据多个类型查找信源（用于 resource_check 阶段）"""
+        if not source_types:
+            return []
+
+        placeholders = ",".join("?" * len(source_types))
+        with get_db_connection(self.db_path) as conn:
+            cursor = conn.execute(
+                f"SELECT * FROM sources WHERE type IN ({placeholders}) ORDER BY success_count DESC",
+                source_types
+            )
+            rows = cursor.fetchall()
+
+            return [self._row_to_source(row) for row in rows]
+
     def query(
         self,
         source_type: Optional[str] = None,
@@ -398,6 +438,32 @@ class AgentDatabase(DatabaseManager):
 
             return self._row_to_agent(row)
 
+    def find_by_framework(self, framework: str) -> List[Agent]:
+        """🆕 根据框架查找所有智能体（用于同框架参考）"""
+        with get_db_connection(self.db_path) as conn:
+            cursor = conn.execute(
+                "SELECT * FROM agents WHERE framework = ? ORDER BY success_count DESC",
+                (framework,)
+            )
+            rows = cursor.fetchall()
+
+            return [self._row_to_agent(row) for row in rows]
+
+    def find_by_sources(self, source_ids: List[str]) -> List[Agent]:
+        """🆕 根据信源 ID 列表查找使用这些信源的智能体"""
+        if not source_ids:
+            return []
+
+        # 查找 source_ids_json 中包含任一指定 ID 的智能体
+        agents = []
+        for agent in self.list_all():
+            for sid in source_ids:
+                if sid in agent.source_ids:
+                    agents.append(agent)
+                    break
+
+        return agents
+
     def query(
         self,
         framework: Optional[str] = None,
@@ -595,6 +661,43 @@ class AdminToolDatabase(DatabaseManager):
 
             return self._row_to_admin_tool(row)
 
+    def find_by_source_id(self, source_id: str) -> List[AdminTool]:
+        """🆕 根据信源 ID 查找关联的管理工具（用于部分匹配场景）"""
+        with get_db_connection(self.db_path) as conn:
+            cursor = conn.execute(
+                "SELECT * FROM admin_tools WHERE source_id = ? ORDER BY success_count DESC",
+                (source_id,)
+            )
+            rows = cursor.fetchall()
+
+            return [self._row_to_admin_tool(row) for row in rows]
+
+    def find_by_source_ids(self, source_ids: List[str]) -> List[AdminTool]:
+        """🆕 根据多个信源 ID 查找所有关联的管理工具"""
+        if not source_ids:
+            return []
+
+        placeholders = ",".join("?" * len(source_ids))
+        with get_db_connection(self.db_path) as conn:
+            cursor = conn.execute(
+                f"SELECT * FROM admin_tools WHERE source_id IN ({placeholders}) ORDER BY success_count DESC",
+                source_ids
+            )
+            rows = cursor.fetchall()
+
+            return [self._row_to_admin_tool(row) for row in rows]
+
+    def find_all_by_type(self, tool_type: str) -> List[AdminTool]:
+        """🆕 根据类型查找所有管理工具"""
+        with get_db_connection(self.db_path) as conn:
+            cursor = conn.execute(
+                "SELECT * FROM admin_tools WHERE type = ? ORDER BY success_count DESC",
+                (tool_type,)
+            )
+            rows = cursor.fetchall()
+
+            return [self._row_to_admin_tool(row) for row in rows]
+
     def list_all(self) -> List[AdminTool]:
         """列出所有管理工具"""
         with get_db_connection(self.db_path) as conn:
@@ -624,8 +727,19 @@ class AdminToolDatabase(DatabaseManager):
         docker_config = None
         if row["docker_config_json"]:
             docker_dict = self._deserialize_dict(row["docker_config_json"])
+            # 🔧 安全地获取 base_image，可能存储在 compose_config 中
+            base_image = docker_dict.get("base_image")
+            if not base_image and docker_dict.get("compose_config"):
+                # 尝试从 compose_config.services 中提取镜像
+                compose_config = docker_dict.get("compose_config", {})
+                if isinstance(compose_config, dict) and "services" in compose_config:
+                    services = compose_config["services"]
+                    if services:
+                        first_service = next(iter(services.values()))
+                        base_image = first_service.get("image") if isinstance(first_service, dict) else None
+
             docker_config = DockerConfig(
-                base_image=docker_dict["base_image"],
+                base_image=base_image or "unknown",  # 提供默认值
                 dockerfile_content=docker_dict.get("dockerfile_content"),
                 compose_config=docker_dict.get("compose_config"),
             )
