@@ -80,8 +80,6 @@ class Config:
         return True
 
 
-# 导出核心类
-from agentforge.core.agent import AgentForgeAgent
 from agentforge.database.models import (
     Source, AdminTool, Agent,
     SourceType, AdminToolType, AgentFramework, AgentStatus,
@@ -94,7 +92,6 @@ from agentforge.mcp_servers import (
 
 __all__ = [
     "Config",
-    "AgentForgeAgent",
     "Source",
     "AdminTool",
     "Agent",

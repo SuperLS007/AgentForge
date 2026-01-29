@@ -1095,7 +1095,8 @@ curl -X POST http://localhost:8000/api/chat \\
             permission_mode="bypassPermissions",
             max_turns=max_turns,
             setting_sources=["project"],
-            cwd=cwd or str(Config.PROJECT_ROOT)
+            cwd=cwd or str(Config.PROJECT_ROOT),
+            max_buffer_size=10485760  # 10MB buffer size (默认 1MB 是 1048576)
         )
 
         # 添加结构化输出

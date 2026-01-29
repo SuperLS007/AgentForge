@@ -166,28 +166,31 @@ docker compose down -v
 │ 1. Intent Analysis (意图分析)                               │
 │    - 判断是否与创建智能体相关                                │
 │    - 提取关键信息（类型、信源、框架）                        │
+│    - 使用结构化输出返回分析结果                              │
 └───────────────────────────┬─────────────────────────────────┘
                             ▼
 ┌─────────────────────────────────────────────────────────────┐
 │ 2. Resource Check (资源检查)                                │
-│    - 查询数据库中的历史配置                                  │
+│    - 查询数据库中的历史配置（优先使用成功次数多的）          │
 │    - 网络搜索最佳实践（如需要）                              │
+│    - 使用外部 MCP 工具读取文档                              │
 └───────────────────────────┬─────────────────────────────────┘
                             ▼
 ┌─────────────────────────────────────────────────────────────┐
 │ 3. Resource Build (资源构建)                                │
+│    - 搜索并了解真实用法（不盲目套用模板）                    │
 │    - 生成 docker-compose.yml                                │
-│    - 生成 Dockerfile                                        │
-│    - 生成智能体代码                                          │
+│    - 生成 Dockerfile 和智能体代码                           │
 │    - 生成管理工具配置（每个信源必须有对应管理工具）           │
+│    - 生成 DEPLOYMENT.md 部署指导文档                         │
 └───────────────────────────┬─────────────────────────────────┘
                             ▼
 ┌─────────────────────────────────────────────────────────────┐
 │ 4. Validation (验证)                                        │
-│    - 启动容器                                                │
+│    - 启动容器（docker compose up -d）                        │
 │    - 执行测试                                                │
-│    - 自动修复（最多重试 3 次）                               │
-│    - 记录修复过程到数据库                                    │
+│    - 多轮验证的增量学习（最多重试 3 次）                     │
+│    - 记录修复过程到 FixRecord                                │
 └───────────────────────────┬─────────────────────────────────┘
                             ▼
 ┌─────────────────────────────────────────────────────────────┐
@@ -195,10 +198,22 @@ docker compose down -v
 │    - 保存信源配置到数据库                                    │
 │    - 保存智能体配置到数据库                                  │
 │    - 保存管理工具配置到数据库（必须）                         │
-│    - 保存验证阶段的修复记录                                  │
+│    - 保存验证阶段的修复记录（FixRecord）                     │
 │    - 更新成功计数                                            │
 └─────────────────────────────────────────────────────────────┘
 ```
+
+### WorkflowEngine 工作原理
+
+**WorkflowEngine** ([agentforge/workflow/engine.py](agentforge/workflow/engine.py)) 是整个框架的核心，负责协调五个阶段的执行：
+
+1. **智能体创建**：每个阶段使用 `ClaudeSDKClient` 创建独立的智能体实例
+2. **MCP 工具集成**：
+   - 内置 MCP 服务器：docker（容器操作）、database（数据存储）、web-search（网络搜索）
+   - 外部 MCP 服务器：通过 `.mcp.json` 配置加载（如文档读取、代码搜索）
+3. **结构化输出**：使用 `output_format` 配置 JSON Schema，确保返回格式正确
+4. **日志记录**：通过 Hooks 记录每个 LLM 调用和工具调用
+5. **断点续传**：通过 WorkflowSnapshot 保存中间状态，支持从任意阶段恢复
 
 ### 目录结构
 
@@ -207,12 +222,9 @@ AgentForge/
 ├── agentforge/                 # 核心模块
 │   ├── __init__.py            # 配置管理 (Config 类)
 │   ├── cli.py                 # 交互式 CLI 入口
-│   ├── core/                  # 核心模块
-│   │   ├── agent.py           # AgentForgeAgent 核心类
-│   │   └── __init__.py
 │   ├── database/              # 数据库模块
-│   │   ├── models.py          # 数据模型
-│   │   ├── database.py        # 数据库操作 (DatabaseFactory)
+│   │   ├── models.py          # 数据模型 (Source, Agent, AdminTool, FixRecord 等)
+│   │   ├── database.py        # 数据库操作 (DatabaseFactory, SourceDatabase, AgentDatabase, AdminToolDatabase)
 │   │   └── workflow_db.py     # 工作流快照数据库（断点续传）
 │   ├── mcp_servers/           # MCP 服务器
 │   │   ├── __init__.py
@@ -220,7 +232,7 @@ AgentForge/
 │   │   └── database_tools.py  # Database MCP 工具
 │   ├── utils/                 # 工具模块
 │   │   ├── __init__.py
-│   │   └── logger.py          # 日志系统 (WorkflowLogger)
+│   │   └── logger.py          # 日志系统 (WorkflowLogger, LLMCall, ToolCall)
 │   └── workflow/              # 工作流引擎
 │       ├── __init__.py
 │       ├── engine.py          # 五阶段工作流 (WorkflowEngine)
@@ -232,6 +244,7 @@ AgentForge/
 │       ├── resource_build/    # 资源构建 Skill
 │       ├── validation/        # 验证 Skill
 │       └── save_library/      # 保存到资源库 Skill
+├── .mcp.json                  # 外部 MCP 服务器配置
 ├── data/                      # 数据目录
 │   ├── databases/             # SQLite 数据库目录
 │   │   ├── sources.db         # 信源配置数据库
@@ -273,13 +286,39 @@ AgentForge/
 
 ## 循环学习机制
 
-AgentForge 会记录验证阶段的修复过程，包括：
-- **问题描述**：遇到的具体错误
-- **解决方案**：如何修复的
-- **文件位置**：修复的文件路径和行号
-- **代码对比**：修复前后的代码
+AgentForge 通过 **FixRecord** 数据模型记录验证阶段的修复过程：
 
-这些修复记录会保存到资源库，下次遇到相同配置时可以参考历史解决方案。
+```python
+@dataclass
+class FixRecord:
+    issue: str                    # 问题描述
+    solution: str                 # 解决方案
+    file_path: Optional[str]      # 修改的文件路径
+    line_number: Optional[int]    # 修改的行号
+    original_code: Optional[str]  # 修复前的代码
+    fixed_code: Optional[str]     # 修复后的代码
+    timestamp: datetime            # 修复时间
+```
+
+### 学习流程
+
+1. **验证阶段**：当部署失败时，智能体会：
+   - 搜索错误解决方案
+   - 修复代码
+   - 记录 FixRecord
+
+2. **保存到资源库**：
+   - Source.fixes_applied：信源配置的修复记录
+   - Agent.fixes_applied：智能体配置的修复记录
+
+3. **优先复用**：资源检查阶段会优先使用 `success_count` 高的配置，这些配置包含了经过验证的修复方案
+
+### 增量学习策略
+
+验证阶段使用多轮重试机制，每轮都会利用上一轮的经验：
+- **第一轮**：全面诊断，识别所有问题
+- **第二轮+**：直接应用上一轮的修复方案，避免重复相同的诊断
+- 经验传递格式包含：遇到的问题、尝试的修复、修复结果、相关日志
 
 ## 资源库结构
 
@@ -302,10 +341,14 @@ AgentForge 会记录验证阶段的修复过程，包括：
 
 ## 技术栈
 
-- **Claude Agent SDK**：Anthropic 官方 SDK，用于构建智能体工作流
-- **FastAPI**：智能体 API 服务框架
-- **Docker & Docker Compose**：容器化部署
-- **SQLite**：本地配置存储
+- **Claude Agent SDK**：Anthropic 官方 SDK，用于构建多智能体工作流
+  - 使用 `ClaudeSDKClient` 创建智能体实例
+  - 支持结构化输出（`output_format` with `json_schema`）
+  - 集成 MCP (Model Context Protocol) 服务器扩展能力
+  - 通过 Hooks 记录工具调用和 LLM 调用日志
+- **FastAPI**：生成的智能体 API 服务框架
+- **Docker & Docker Compose v2**：容器化部署（`docker compose` 命令格式）
+- **SQLite**：本地配置存储（sources.db, agents.db, admin_tools.db, workflows.db）
 - **Rich**：美化 CLI 界面
 
 ## 日志和调试
@@ -345,6 +388,20 @@ cat data/logs/wf_<timestamp>_<id>/raw_output.txt
 ## 故障排查
 
 ### 常见问题
+
+#### 结构化输出失败
+
+**现象**：某个阶段失败，日志中显示结构化输出相关错误
+
+**可能原因**：
+1. 智能体在完成工具调用后添加了额外的文本输出
+2. Schema 定义与工具返回的数据结构不匹配
+3. 达到最大重试次数（SDK 默认限制）
+
+**解决方案**：
+1. 查看日志中的 `raw_output.txt` 了解智能体的完整输出
+2. 检查对应的 Skill 提示词是否明确禁止额外输出
+3. 使用断点续传功能，从失败的阶段重试
 
 #### error_max_turns - 轮次限制错误
 
@@ -432,10 +489,42 @@ kill <进程号>
 
 | 参数 | 说明 | 默认值 | 位置 |
 |------|------|--------|------|
+| `ANTHROPIC_BASE_URL` | AgentForge 工作流使用的 API 地址 | `https://open.bigmodel.cn/api/anthropic` | `.env` |
+| `ANTHROPIC_API_KEY` | AgentForge 工作流 API 密钥 | - | `.env` |
+| `AGENTFORGE_MODEL` | AgentForge 工作流使用的模型 | `glm-4.7` | `.env` |
+| `API_BASE` | 生成的智能体使用的 API 地址 | `https://openrouter.ai/api/v1` | `.env` |
+| `API_KEY` | 生成的智能体使用的 API 密钥 | - | `.env` |
+| `MODEL_NAME` | 生成的智能体使用的模型 | `meta-llama/llama-3.1-70b-instruct` | `.env` |
 | `max_turns` | 每阶段最大对话轮次 | 30 | `engine.py` |
 | `MAX_VALIDATION_RETRIES` | 验证最大重试次数 | 3 | `.env` |
 | `VALIDATION_TIMEOUT` | 验证超时时间（秒） | 120 | `.env` |
 | `LOG_LEVEL` | 日志级别 | INFO | `.env` |
+| `AGENTFORGE_CONTAINER_NETWORK` | Docker 容器网络名称 | `agentforge-network` | `.env` |
+
+### MCP 服务器配置
+
+AgentForge 支持通过 `.mcp.json` 文件配置外部 MCP 服务器，用于扩展框架能力：
+
+```json
+{
+  "mcpServers": {
+    "web-reader": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-web-reader"]
+    },
+    "zread": {
+      "command": "npx",
+      "args": ["-y", "zread-mcp-server"]
+    }
+  }
+}
+```
+
+可用外部 MCP 工具：
+- `mcp__web-reader__webReader`：读取网页内容
+- `mcp__zread__search_doc`：搜索 GitHub 仓库文档
+- `mcp__zread__get_repo_structure`：获取仓库结构
+- `mcp__zread__read_file`：读取 GitHub 文件
 
 ## 许可证
 
