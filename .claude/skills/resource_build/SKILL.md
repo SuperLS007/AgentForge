@@ -12,77 +12,66 @@ max_rounds: 12
 
 根据资源配置，生成所有需要的构建文件。
 
-**生成前先搜索了解最新用法：**
-- 搜索信源的官方部署方式
-- 搜索智能体框架的使用示例
-- 搜索管理工具的配置方法
-- 阅读官方文档获取准确信息
+**核心价值**：
+- 一站式生成完整部署配置
+- 遵循最佳实践和官方推荐
+- 生成即用型文件，减少手动配置
 
-## 依赖版本选择通用原则
+## 生成前准备
 
-### Python 库版本管理策略
+在生成代码前，务必搜索并了解最新用法：
 
-| 库类型 | 推荐版本策略 | 理由 | 示例 |
-|-------|-------------|------|------|
-| Web框架（FastAPI） | `>=x.y.0,<x.(y+1).0` | API稳定性，同代次内小版本兼容 | `fastapi>=0.115.0,<0.116.0` |
-| LLM框架（LangChain） | `>=x.y.0` | 频繁更新，锁定主版本即可 | `langchain-core>=0.3.0` |
-| 数据库客户端 | `>=x.y.0,<x.(y+1).0` | 协议兼容性考虑 | `redis>=5.0.0,<6.0.0` |
-| 工具库（requests） | `>=x.y.0` | 成熟稳定 | `requests>=2.31.0` |
+| 搜索目标 | 关键词模板 |
+|---------|-----------|
+| 信源部署 | `{{信源名}} docker compose official` |
+| 最新版本 | `{{信源名}} latest stable version` |
+| 框架示例 | `{{框架名}} fastapi agent example` |
+| 管理工具 | `{{信源名}} admin tool docker` |
 
-**注意事项**：
+**阅读官方文档**，使用 `mcp__web-reader__webReader` 获取准确信息。
+
+## 依赖版本选择策略
+
+### Python 库版本管理
+
+| 库类型 | 推荐策略 | 理由 | 示例 |
+|-------|---------|------|------|
+| Web 框架 | `>=x.y.0,<x.(y+1).0` | API 稳定性 | `fastapi>=0.115.0,<0.116.0` |
+| LLM 框架 | `>=x.y.0` | 频繁更新 | `langchain-core>=0.3.0` |
+| 数据库客户端 | `>=x.y.0,<x.(y+1).0` | 协议兼容 | `redis>=5.0.0,<6.0.0` |
+| 工具库 | `>=x.y.0` | 成熟稳定 | `requests>=2.31.0` |
+
+### 核心原则
+
 1. 使用 `>=` 而不是 `==`，避免依赖冲突
 2. 核心依赖锁定主版本，避免破坏性更新
-3. 定期检查官方文档确认最新稳定版本
-4. 对于快速演进的框架（如 LangChain），允许次版本更新
+3. 快速演进框架允许次版本更新
 
-### API 变化应对策略
+### API 变化识别
 
-**识别 API 变化的信号**：
-- `ModuleNotFoundError` - 模块被移除或重命名
-- `AttributeError: module has no attribute` - 属性/方法被废弃
-- `ImportError: cannot import name` - 导入路径变化
-- 官方文档中的 "deprecated"、"removed"、"migration" 关键词
+| 信号 | 可能原因 | 搜索关键词 |
+|------|----------|-----------|
+| `ModuleNotFoundError` | 模块移除/重命名 | `{{库名}} {{旧导入}} new import` |
+| `AttributeError` | 属性被废弃 | `{{属性名}} deprecated alternative` |
+| `ImportError` | 导入路径变化 | `{{库名}} migration guide` |
 
-**搜索关键词模板**：
-| 场景 | 搜索关键词 |
-|-----|-----------|
-| 导入错误 | "{{库名}} {{旧导入}} new import" |
-| 属性不存在 | "{{属性名}} deprecated alternative" |
-| 版本迁移 | "{{库名}} migration v{{x}} to v{{y}}" |
-| 破坏性变更 | "{{库名}} breaking changes" |
+## 生成文件清单
 
-**验证方式**：
-1. 阅读官方 GitHub releases notes
-2. 查看官方文档的 "Migration Guide" 章节
-3. 搜索 "{{库名}} changelog" 了解变更历史
+### 必须生成的文件
 
-## 工作流程
+| 文件路径 | 用途 | 优先级 |
+|---------|------|--------|
+| `docker-compose.yml` | 服务编排 | 必需 |
+| `agent/Dockerfile` | 智能体容器构建 | 必需 |
+| `agent/app.py` | 智能体主代码 | 必需 |
+| `agent/requirements.txt` | Python 依赖 | 必需 |
+| `DEPLOYMENT.md` | 部署说明 | 必需 |
 
-### 步骤 1：搜索并了解最新信息
+## Docker Compose 标准结构
 
-**搜索信源部署方式**
-- "{{信源名称}} docker compose official"
-- "{{信源名称}} latest stable version"
-
-**搜索框架使用方式**
-- "{{框架名}} fastapi agent example"
-- "{{框架名}} integration guide"
-
-**搜索管理工具**
-- "{{信源名称}} admin tool docker"
-- "{{信源名称}} web interface"
-
-**阅读官方文档**
-使用 `mcp__web-reader__webReader` 获取官方文档内容。
-
-### 步骤 2：生成 docker-compose.yml
-
-**使用 Docker Compose v2 格式**
-- 启动：`docker compose up -d`
-- 停止：`docker compose down -v`
+### 使用 Docker Compose v2
 
 ```yaml
-# 示例
 version: '3.8'
 
 services:
@@ -133,18 +122,21 @@ networks:
     driver: bridge
 ```
 
-### 步骤 2.5：Docker 构建通用原则
+### 构建上下文理解
 
-**构建上下文理解**：
-- Dockerfile 中的 `COPY` 路径是相对于**构建上下文**（build context），不是相对于 Dockerfile 自身
-- 如果 `context: .` 且 Dockerfile 在 `agent/` 目录，则 `COPY agent/app.py .` 是正确的
+| 场景 | Dockerfile 位置 | build 参数 | COPY 路径示例 |
+|------|----------------|------------|--------------|
+| 标准 | `agent/Dockerfile` | `context: .` | `COPY agent/app.py .` |
+| 简化 | `Dockerfile` | `context: .` | `COPY app.py .` |
+| 嵌套 | `agent/docker/Dockerfile` | `context: agent` | `COPY app.py .` |
 
-**服务间依赖配置**：
+### 服务间依赖配置
+
 ```yaml
 agent:
   depends_on:
     redis:
-      condition: service_healthy  # 等待健康检查通过
+      condition: service_healthy  # 等待健康检查
   restart: unless-stopped
 
 redis:
@@ -155,16 +147,10 @@ redis:
     retries: 5
 ```
 
-**应用层连接重试**：
-- 应用代码启动时连接依赖服务**必须带重试机制**
-- 不能假设服务立即可用，即使健康检查通过了
-- 参考：Docker healthcheck 只检查进程存活，不检查应用就绪
+## 智能体 API 规范
 
-### 步骤 3：生成智能体代码
+### 请求格式
 
-**API 格式要求**
-
-请求：
 ```json
 {
   "api_base_url": "https://...",
@@ -174,7 +160,8 @@ redis:
 }
 ```
 
-响应：
+### 响应格式
+
 ```json
 {
   "response": "智能体的回复",
@@ -185,14 +172,13 @@ redis:
 }
 ```
 
-**LangChain 示例**
+## 智能体代码结构
+
+### FastAPI + LangChain 模式
 
 ```python
 from fastapi import FastAPI
 from pydantic import BaseModel
-from langchain.agents import AgentExecutor, create_openai_tools_agent
-from langchain.tools import Tool
-from langchain_openai import ChatOpenAI
 
 app = FastAPI()
 
@@ -206,58 +192,52 @@ class ChatResponse(BaseModel):
     response: str
     metadata: dict = {}
 
+@app.post("/api/chat")
+async def chat(request: ChatRequest):
+    # 1. 初始化 LLM
+    # 2. 创建智能体
+    # 3. 执行推理
+    # 4. 返回结果
+    pass
+```
+
+### Tool 定义规范
+
+```python
+from langchain.tools import Tool
+
 def redis_set(input: str) -> str:
     """设置 Redis 键值"""
-    # 实现
-    pass
-
-def redis_get(input: str) -> str:
-    """获取 Redis 值"""
-    # 实现
+    # 实现细节
     pass
 
 tools = [
-    Tool(name="redis_set", func=redis_set, description="设置 Redis 键值"),
-    Tool(name="redis_get", func=redis_get, description="获取 Redis 值"),
+    Tool(
+        name="redis_set",
+        func=redis_set,
+        description="设置 Redis 键值，格式：key=value"
+    ),
 ]
-
-@app.post("/api/chat")
-async def chat(request: ChatRequest):
-    llm = ChatOpenAI(
-        base_url=request.api_base_url,
-        api_key=request.api_key,
-        model=request.model
-    )
-    agent = create_openai_tools_agent(llm, tools)
-    executor = AgentExecutor(agent=agent, tools=tools)
-    result = await executor.ainvoke({"input": request.payload})
-    return ChatResponse(response=result["output"])
 ```
 
-### 步骤 4：生成 requirements.txt
+## requirements.txt 模板
 
-**版本兼容性建议**：
-- 使用 `>= 版本号` 而不是 `== 精确版本`，避免依赖冲突
-- 只添加核心依赖，不要引入不必要的包
-- 参考官方文档的最新版本
-
-**推荐格式**：
 ```
 # Web 框架
 fastapi>=0.115.0
 uvicorn[standard]>=0.30.0
 pydantic>=2.5.0
 
-# LangChain 核心（按需添加）
+# LangChain（按需添加）
 langchain-core>=0.3.0
 langchain-redis>=0.1.0
 
-# 数据库客户端（根据需要选择）
+# 数据库客户端
 redis>=5.0.0
 psycopg2-binary>=2.9.0
 pymongo>=4.6.0
 
-# OpenAI 集成
+# OpenAI 兼容
 openai>=1.50.0
 
 # 工具
@@ -265,26 +245,43 @@ httpx>=0.26.0
 python-dotenv>=1.0.0
 ```
 
-**可选：国内镜像加速**（如果部署环境在国内，在 Dockerfile 中添加）：
+## 国内部署优化
+
+如需在国内部署，在 Dockerfile 中添加：
+
 ```dockerfile
 RUN pip config set global.index-url https://pypi.tuna.tsinghua.edu.cn/simple
 ```
 
-## 输出格式
+## 应用层连接重试
+
+**重要**：应用代码启动时必须带重试机制，不能假设服务立即可用。
+
+```python
+import time
+from redis import Redis
+
+def get_redis_with_retry(host, port, max_retries=5):
+    for i in range(max_retries):
+        try:
+            r = Redis(host=host, port=port, decode_responses=True)
+            r.ping()
+            return r
+        except:
+            time.sleep(2)
+    raise Exception("Redis 连接失败")
+```
+
+## 输出结构
 
 ```json
 {
   "docker_compose_path": "/path/to/docker-compose.yml",
-  "sources_built": [...],
-  "admin_tools_built": [...],
-  "agent_built": {...}
+  "sources_built": ["redis-7.2"],
+  "admin_tools_built": ["redis-insight"],
+  "agent_built": {
+    "name": "langchain-redis-agent",
+    "framework": "langchain"
+  }
 }
 ```
-
-## 必须生成的文件
-
-1. docker-compose.yml
-2. agent/Dockerfile
-3. agent/app.py
-4. agent/requirements.txt
-5. DEPLOYMENT.md

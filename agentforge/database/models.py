@@ -235,6 +235,28 @@ class IntentAnalysisResult:
 # ================================
 
 @dataclass
+class SourceMatchInfo:
+    """信源匹配信息"""
+    matched_count: int = 0  # 匹配到的信源数量
+    total_required: int = 0  # 需要的信源总数
+    matched_names: List[str] = field(default_factory=list)  # 匹配到的信源名称列表
+
+
+@dataclass
+class FrameworkMatchInfo:
+    """框架匹配信息"""
+    matched: bool = False  # 是否匹配到框架
+    framework_name: Optional[str] = None  # 匹配的框架名称
+
+
+@dataclass
+class AdminToolsMatchInfo:
+    """管理工具匹配信息"""
+    matched_count: int = 0  # 匹配到的管理工具数量
+    available_count: int = 0  # 可用的管理工具总数
+
+
+@dataclass
 class ResourceConfig:
     """资源配置"""
     type: str  # 信源类型：redis, postgresql等
@@ -249,6 +271,7 @@ class ResourceConfig:
     fixes_count: int = 0  # 修复记录数量
     fixes_applied: List[FixRecord] = field(default_factory=list)  # 🆕 修复记录详情，供 build 阶段学习
     id: Optional[str] = None  # 🆕 信源 ID，用于查找关联的管理工具
+    matched: bool = False  # 🆕 是否从数据库匹配到
 
 
 @dataclass
@@ -263,6 +286,7 @@ class AdminToolConfig:  # 🆕 新增：管理工具配置（用于参考）
     source_id: Optional[str] = None  # 关联的信源 ID
     access_url: Optional[str] = None  # 访问地址
     description: Optional[str] = None
+    matched: bool = False  # 🆕 是否从数据库匹配到
 
 
 @dataclass
@@ -275,6 +299,10 @@ class ResourceCheckResult:
     search_results: List[str] = field(default_factory=list)  # 搜索结果列表
     match_type: str = "none"  # 🆕 匹配类型: full=完全匹配, partial=部分匹配, none=无匹配
     same_framework_agents: List[Dict[str, Any]] = field(default_factory=list)  # 🆕 同框架参考智能体（即使信源不同也可参考架构）
+    # 🆕 新增：分别匹配信息
+    sources_match_info: Optional[SourceMatchInfo] = None
+    framework_match_info: Optional[FrameworkMatchInfo] = None
+    admin_tools_match_info: Optional[AdminToolsMatchInfo] = None
 
 
 # ================================

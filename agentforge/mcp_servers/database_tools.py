@@ -1,6 +1,14 @@
 """
 Database MCP 服务器
 提供数据库配置管理工具
+
+【重要】此 MCP 服务器提供所有数据库操作的正确接口。
+智能体必须使用这些工具，禁止自己编写 Python 脚本直接操作数据库。
+
+数据库位置：data/databases/
+- sources.db: 信源配置
+- agents.db: 智能体配置
+- admin_tools.db: 管理工具配置
 """
 
 import uuid
@@ -18,6 +26,18 @@ from agentforge.database.models import (
     FixRecord
 )
 from agentforge import Config
+
+
+# 数据库路径常量（用于在工具返回中明确路径）
+DATABASE_PATH_INFO = """
+数据库路径说明
+所有数据库文件统一存储在：data/databases/
+- sources.db: 信源配置数据库
+- agents.db: 智能体配置数据库
+- admin_tools.db: 管理工具配置数据库
+
+请勿在项目根目录或其他位置创建数据库文件！
+"""
 
 
 # ================================
@@ -56,7 +76,7 @@ async def database_save_source(args: Dict[str, Any]) -> Dict[str, Any]:
         existing = db.find_by_name(args["name"])
         source_id = existing.id if existing else str(uuid.uuid4())
 
-        # 🔧 增强的参数解析 - 自动处理字符串格式的 JSON
+        # 增强的参数解析 - 自动处理字符串格式的 JSON
         def parse_json_arg(value, expect_type=None):
             """自动解析字符串格式的 JSON 参数"""
             if value is None:
@@ -151,12 +171,16 @@ async def database_save_source(args: Dict[str, Any]) -> Dict[str, Any]:
         fix_info = f"\n修复记录: {len(fixes_applied)} 条" if fixes_applied else ""
         path_info = f"\n代码路径: {args.get('output_directory_path')}" if args.get("output_directory_path") else ""
 
+        # 在返回中明确数据库路径，引导智能体使用正确路径
+        db_path_msg = f"\n数据库文件: {Config.DATABASES_DIR / 'sources.db'}"
+
         return {
             "content": [{
                 "type": "text",
-                "text": f"✅ 信源配置已保存: {args['name']} (ID: {saved_id})\n"
+                "text": f"信源配置已通过 MCP 工具保存: {args['name']} (ID: {saved_id})\n"
                        f"成功次数: {source.success_count}"
                        f"{fix_info}{path_info}"
+                       f"{db_path_msg}"
             }]
         }
     except Exception as e:
@@ -165,7 +189,7 @@ async def database_save_source(args: Dict[str, Any]) -> Dict[str, Any]:
         return {
             "content": [{
                 "type": "text",
-                "text": f"❌ 保存失败: {str(e)}\n\n详细信息:\n{error_details}"
+                "text": f"保存失败: {str(e)}\n\n详细信息:\n{error_details}"
             }],
             "is_error": True
         }
@@ -210,6 +234,9 @@ async def database_query_sources(args: Dict[str, Any]) -> Dict[str, Any]:
                 "tags": source.tags
             })
 
+        # 在返回中明确数据库路径
+        db_path_msg = f"\n数据库文件: {Config.DATABASES_DIR / 'sources.db'}"
+
         return {
             "content": [{
                 "type": "text",
@@ -219,7 +246,8 @@ async def database_query_sources(args: Dict[str, Any]) -> Dict[str, Any]:
                            f"{s['docker_image']}, 成功次数: {s['success_count']}"
                            f"{fix_info}"
                            for s, fix_info in [(r, f", 修复: {r['fixes_count']}" if r['fixes_count'] > 0 else "") for r in result]
-                       ])
+                       ]) +
+                       db_path_msg
             }]
         }
     except Exception as e:
@@ -267,7 +295,7 @@ async def database_save_agent(args: Dict[str, Any]) -> Dict[str, Any]:
         existing = db.find_by_name(args["name"])
         agent_id = existing.id if existing else str(uuid.uuid4())
 
-        # 🔧 增强的参数解析 - 自动处理字符串格式的 JSON
+        # 增强的参数解析 - 自动处理字符串格式的 JSON
         def parse_json_arg(value, expect_type=None):
             """自动解析字符串格式的 JSON 参数"""
             if value is None:
@@ -368,12 +396,16 @@ async def database_save_agent(args: Dict[str, Any]) -> Dict[str, Any]:
         fix_info = f"\n修复记录: {len(fixes_applied)} 条" if fixes_applied else ""
         path_info = f"\n代码路径: {args.get('output_directory_path')}" if args.get("output_directory_path") else ""
 
+        # 在返回中明确数据库路径
+        db_path_msg = f"\n数据库文件: {Config.DATABASES_DIR / 'agents.db'}"
+
         return {
             "content": [{
                 "type": "text",
-                "text": f"✅ 智能体配置已保存: {args['name']} (ID: {saved_id})\n"
+                "text": f"智能体配置已通过 MCP 工具保存: {args['name']} (ID: {saved_id})\n"
                        f"成功次数: {agent.success_count}"
                        f"{fix_info}{path_info}"
+                       f"{db_path_msg}"
             }]
         }
     except Exception as e:
@@ -382,7 +414,7 @@ async def database_save_agent(args: Dict[str, Any]) -> Dict[str, Any]:
         return {
             "content": [{
                 "type": "text",
-                "text": f"❌ 保存失败: {str(e)}\n\n详细信息:\n{error_details}"
+                "text": f"保存失败: {str(e)}\n\n详细信息:\n{error_details}"
             }],
             "is_error": True
         }
@@ -426,6 +458,9 @@ async def database_query_agents(args: Dict[str, Any]) -> Dict[str, Any]:
                 "source_ids": agent.source_ids  # 新增：关联的信源
             })
 
+        # 在返回中明确数据库路径
+        db_path_msg = f"\n数据库文件: {Config.DATABASES_DIR / 'agents.db'}"
+
         return {
             "content": [{
                 "type": "text",
@@ -435,7 +470,8 @@ async def database_query_agents(args: Dict[str, Any]) -> Dict[str, Any]:
                            f"{a['docker_image']}, 成功次数: {a['success_count']}"
                            f"{', 修复: ' + str(a['fixes_count']) if a['fixes_count'] > 0 else ''}"
                            for a in result
-                       ])
+                       ]) +
+                       db_path_msg
             }]
         }
     except Exception as e:
@@ -502,10 +538,14 @@ async def database_save_admin_tool(args: Dict[str, Any]) -> Dict[str, Any]:
 
         saved_id = db.save(admin_tool)
 
+        # 在返回中明确数据库路径
+        db_path_msg = f"\n数据库文件: {Config.DATABASES_DIR / 'admin_tools.db'}"
+
         return {
             "content": [{
                 "type": "text",
-                "text": f"管理工具配置已保存: {args['name']} (ID: {saved_id})"
+                "text": f"管理工具配置已通过 MCP 工具保存: {args['name']} (ID: {saved_id})"
+                       f"{db_path_msg}"
             }]
         }
     except Exception as e:
@@ -739,16 +779,34 @@ async def database_add_fixes(args: Dict[str, Any]) -> Dict[str, Any]:
         else:
             existing_fixes = []
 
-        # 添加新修复记录
+        # 添加新修复记录（基于 issue 字段去重）
+        added_count = 0
+        skipped_count = 0
         for fix_data in new_fixes:
+            new_issue = fix_data.get("issue", "")
+            if not new_issue:
+                continue  # 跳过没有 issue 的记录
+
+            # 检查是否已存在相同 issue 的记录
+            is_duplicate = any(
+                existing.issue == new_issue
+                for existing in existing_fixes
+            )
+
+            if is_duplicate:
+                skipped_count += 1
+                continue  # 跳过重复记录
+
+            # 添加新记录
             existing_fixes.append(FixRecord(
-                issue=fix_data.get("issue", ""),
+                issue=new_issue,
                 solution=fix_data.get("solution", ""),
                 file_path=fix_data.get("file_path"),
                 line_number=fix_data.get("line_number"),
                 original_code=fix_data.get("original_code"),
                 fixed_code=fix_data.get("fixed_code")
             ))
+            added_count += 1
 
         # 保存回数据库
         fixes_json = json.dumps([f.to_dict() for f in existing_fixes], ensure_ascii=False)
@@ -760,10 +818,17 @@ async def database_add_fixes(args: Dict[str, Any]) -> Dict[str, Any]:
             )
             conn.commit()
 
+        # 构建返回消息
+        msg_parts = []
+        if added_count > 0:
+            msg_parts.append(f"已添加 {added_count} 条新修复记录")
+        if skipped_count > 0:
+            msg_parts.append(f"跳过 {skipped_count} 条重复记录")
+
         return {
             "content": [{
                 "type": "text",
-                "text": f"已追加 {len(new_fixes)} 条修复记录到 {record_type} {name}，总共 {len(existing_fixes)} 条记录"
+                "text": f"{', '.join(msg_parts) if msg_parts else '无变更'}到 {record_type} {name}，总共 {len(existing_fixes)} 条记录"
             }]
         }
     except Exception as e:

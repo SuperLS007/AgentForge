@@ -12,45 +12,28 @@ max_rounds: 15
 
 部署构建好的容器，执行测试验证智能体是否正常工作。
 
-**核心原则**：增量式问题诊断与修复，每次验证都应该利用历史经验，避免重复相同的诊断和错误。
+**核心价值**：
+- 确保生成的配置可用
+- 发现并修复部署问题
+- 积累修复经验供后续复用
 
-## 增量学习原则
+**核心原则**：增量式问题诊断与修复，利用历史经验避免重复问题。
 
-### 代码修改自动生效机制
+## 增量学习机制
 
-**重要理解**：
-- 每次修改代码后，修改会被永久保留，不需要重复修改
-- 你会多次重新启动容器进行验证（由外部工作流控制重试）
-- 每次验证后需要输出报告，将发现的问题传递给下一次验证
-- 历史经验会告诉你之前尝试过什么、哪些修复已经应用
+### 问题修复自动生效
 
-### 增量学习策略
+- 每次修改代码后，修改被永久保留
+- 多轮验证时会传递历史经验
+- 已修复的问题不应重复出现
 
-**历史经验分析**：
-- 仔细阅读历史经验中已经尝试过的修复方案
-- 检查代码中是否已包含某修复，避免重复修改
-- 如果之前的修复没有生效，尝试不同的解决方案
+### 历史经验利用
 
-**问题诊断效率**：
-- 根据问题复杂程度，解决3-5种问题
-- 每个问题只尝试 2-3 种解决方案，避免陷入无意义的循环
-- 如果多种方案都失败，记录详细问题信息并输出报告
-- 不要等到 max_turns 耗尽才输出报告，在确认无法解决时立即输出
+- 检查参考信息中已有的修复记录
+- 避免尝试之前失败的方案
+- 根据问题复杂度合理分配尝试次数
 
-### 通用错误模式速查表
-
-当遇到以下**错误模式**时，直接应用对应的解决方案：
-
-| 错误关键词 | 问题类型 | 通用解决方案 | 搜索关键词模板 |
-|-----------|---------|-------------|--------------|
-| `ModuleNotFoundError` | 导入错误 | 1. 检查 requirements.txt<br>2. 搜索"{{库名}} new import" | "{{库名}} migration import" |
-| `AttributeError.*has no attribute` | API 变化 | 1. 搜索"{{属性名}} deprecated"<br>2. 查找替代 API | "{{旧属性}} alternative" |
-| `Connection refused/reset` | 连接问题 | 1. 检查健康检查配置<br>2. 添加连接重试逻辑<br>3. 检查网络配置 | "Docker {{服务名}} connection retry" |
-| `ImportError: cannot import` | 导入路径变化 | 1. 搜索迁移指南<br>2. 查看官方 CHANGELOG | "{{库名}} migration guide" |
-| 容器反复重启 | 启动失败 | 1. `docker logs` 查看根本原因<br>2. 检查依赖服务状态<br>3. 验证配置文件 | - |
-| `FileNotFoundError` | 构建上下文 | 1. 检查 Dockerfile COPY 路径<br>2. 确认相对于构建上下文 | "Dockerfile COPY context" |
-
-### 问题诊断分层策略
+## 问题诊断分层策略
 
 按以下顺序诊断，避免遗漏：
 
@@ -77,37 +60,26 @@ Layer 4: 应用层
 └── 错误处理机制
 ```
 
-### 修复记录格式
+## 通用错误模式速查表
 
-每次修复后，在最终报告中按以下格式记录：
-
-```
-[问题类型] <简短描述>
-├── 根本原因: <深入分析，不止表面现象>
-├── 修复方案: <具体改动，包括代码/配置>
-├── 修复文件: <文件路径列表>
-└── 验证方式: <如何确认修复有效>
-```
-
-### 避免的陷阱
-
-1. **不要重复搜索相同内容** - 第一轮搜索过的解决方案，第二轮直接应用
-2. **不要忽略已应用的修复** - 检查代码是否已包含某修复，避免重复修改
-3. **不要假设问题随机** - 连接重试失败通常是配置问题，不是"运气不好"
-4. **不要盲目重启** - 重启不能修复代码逻辑错误
-5. **不要跳过日志分析** - 容器日志是诊断问题的关键线索
+| 错误关键词 | 问题类型 | 通用解决方案 |
+|-----------|---------|-------------|
+| `ModuleNotFoundError` | 导入错误 | 检查 requirements.txt；搜索新导入路径 |
+| `AttributeError.*has no attribute` | API 变化 | 搜索替代 API；查看迁移指南 |
+| `Connection refused/reset` | 连接问题 | 检查健康检查；添加连接重试 |
+| `ImportError: cannot import` | 导入路径变化 | 搜索迁移指南；查看 CHANGELOG |
+| 容器反复重启 | 启动失败 | 查看 docker logs；检查依赖服务 |
+| `FileNotFoundError` | 构建上下文 | 检查 Dockerfile COPY 路径 |
 
 ## 验证流程
 
-### 步骤 1：启动容器
-
-使用 Docker Compose v2 格式：
+### 1. 启动容器
 
 ```bash
 docker compose -f /path/to/docker-compose.yml up -d
 ```
 
-### 步骤 2：等待健康检查
+### 2. 等待健康检查
 
 ```bash
 # 检查容器状态
@@ -117,78 +89,64 @@ docker ps
 docker inspect --format='{{.State.Health.Status}}' <container_name>
 ```
 
-### 步骤 3：执行测试
+### 3. 执行测试
 
-根据信源类型执行测试。**如果不确定如何测试，搜索相关方法：**
-- "{{信源类型}} docker test example"
-- "{{信源类型}} client connection test"
-- "{{信源类型}} health check"
+根据信源类型执行对应测试。
 
-### 步骤 4：评估结果
+### 4. 评估结果
 
-评估标准：
-1. HTTP 状态码 200
-2. 响应内容符合预期
-3. 日志无错误信息
+| 评估标准 | 说明 |
+|----------|------|
+| HTTP 状态码 | 200 表示成功 |
+| 响应内容 | 符合预期格式 |
+| 日志检查 | 无错误信息 |
 
-### 步骤 5：失败处理
+### 5. 失败处理
 
-如果测试失败：
 1. 查看容器日志分析错误
 2. 修复问题
 3. 重新测试
 
 最多重试 3 次。
 
-### 步骤 6：清理容器
-
-验证完成后清理：
+### 6. 清理容器
 
 ```bash
 docker compose -f /path/to/docker-compose.yml down -v
 ```
 
-## 测试示例
+## 测试类型
 
-### 通用测试模式（适用于所有信源类型）
+### 通用测试
 
-**基础连通性测试**：
+适用于所有信源类型的基础测试：
+
 ```bash
-# 1. 检查服务健康状态
+# 健康检查
 curl http://localhost:8000/health
 
-# 2. 发送简单测试请求
+# 简单测试请求
 curl -X POST http://localhost:8000/api/chat \
   -H "Content-Type: application/json" \
-  -d '{"payload": "你好"}'
+  -d '{"payload": "测试消息"}'
 ```
-
-**如果测试失败，按以下顺序诊断**：
-1. 检查容器状态：`docker ps`
-2. 查看智能体日志：`docker logs <agent容器名>`
-3. 检查依赖服务日志：`docker logs <数据库容器名>`
-4. 进入容器测试网络：`docker exec <agent> ping <数据库>`
 
 ### Redis 测试
 
 ```bash
-# 测试设置值
+# 设置值
 curl -X POST http://localhost:8000/api/chat \
   -H "Content-Type: application/json" \
   -d '{
-    "api_base_url": "https://openrouter.ai/api/v1",
-    "api_key": "sk-or-v1-xxx",
-    "model": "meta-llama/llama-3.1-70b-instruct",
+    "api_base_url": "...",
+    "api_key": "...",
+    "model": "...",
     "payload": "在 Redis 中设置键 my_key 的值为 hello"
   }'
 
-# 测试获取值
+# 获取值
 curl -X POST http://localhost:8000/api/chat \
-  -H "Content-Type: application/json" \
   -d '{
-    "api_base_url": "https://openrouter.ai/api/v1",
-    "api_key": "sk-or-v1-xxx",
-    "model": "meta-llama/llama-3.1-70b-instruct",
     "payload": "从 Redis 获取键 my_key 的值"
   }'
 ```
@@ -199,14 +157,89 @@ curl -X POST http://localhost:8000/api/chat \
 curl -X POST http://localhost:8000/api/chat \
   -H "Content-Type: application/json" \
   -d '{
-    "api_base_url": "https://openrouter.ai/api/v1",
-    "api_key": "sk-or-v1-xxx",
-    "model": "meta-llama/llama-3.1-70b-instruct",
-    "payload": "在 PostgreSQL 中创建一个 users 表，包含 id, name, email 字段"
+    "payload": "在 PostgreSQL 中创建一个 users 表"
   }'
 ```
 
-## 输出格式
+### MongoDB 测试
+
+```bash
+curl -X POST http://localhost:8000/api/chat \
+  -H "Content-Type: application/json" \
+  -d '{
+    "payload": "在 MongoDB 中插入文档 {name: \"test\"}"
+  }'
+```
+
+## 增量修复记录
+
+### 修复记录格式
+
+```
+===增量修复记录===
+问题描述: <你发现的问题描述>
+解决方案: <你采用的解决方案>
+修改的文件: <被修改的文件路径>
+是否修复成功: true/false
+===增量修复记录结束===
+```
+
+### 关键规则
+
+- 每修复一个问题，立即输出一条增量记录
+- 不要等到所有问题都解决才输出
+- 即使最终验证失败，已输出的增量记录也会被保存
+- 已完成的修复经验能传递给下一轮
+
+## 最终验证报告
+
+### 报告格式
+
+```
+===验证报告开始===
+验证状态: 成功 或 失败
+智能体测试输入: <测试输入内容>
+智能体测试输出: <响应内容>
+容器日志: <日志摘要>
+修复的问题: <问题列表>
+修改的文件: <文件列表>
+===验证报告结束===
+```
+
+### 报告要求
+
+1. 必须使用标记包裹报告
+2. 必须包含所有必需字段
+3. 即使验证失败也要输出报告
+4. 报告格式必须严格遵守
+
+## 修复记录结构
+
+### 修复记录模板
+
+```json
+{
+  "issue": "LangChain API 变化：AgentExecutor 导入路径错误",
+  "solution": "改用 langchain-classic 包",
+  "file_path": "agent/app.py",
+  "line_number": 15,
+  "original_code": "from langchain.agents import AgentExecutor",
+  "fixed_code": "from langchain_classic.agents import AgentExecutor"
+}
+```
+
+### 字段说明
+
+| 字段 | 类型 | 必需 | 说明 |
+|------|------|------|------|
+| `issue` | string | 是 | 问题描述 |
+| `solution` | string | 是 | 解决方案 |
+| `file_path` | string | 是 | 修改的文件路径 |
+| `line_number` | int | 否 | 修改行号 |
+| `original_code` | string | 否 | 修复前代码 |
+| `fixed_code` | string | 否 | 修复后代码 |
+
+## 输出数据结构
 
 ```json
 {
@@ -220,7 +253,13 @@ curl -X POST http://localhost:8000/api/chat \
       "passed": true
     }
   ],
-  "fix_records": [],
+  "fix_records": [
+    {
+      "issue": "...",
+      "solution": "...",
+      "file_path": "..."
+    }
+  ],
   "container_logs": "..."
 }
 ```

@@ -10,57 +10,143 @@ max_rounds: 3
 
 ## 概述
 
-将验证成功的配置保存到数据库，实现"循环学习"机制。
+将验证成功的配置保存到数据库，实现 AgentForge 的"循环学习"机制。
 
-**重要**：只有验证通过的配置才能保存！
+**核心价值**：
+- 历史成功的配置会被后续工作流优先使用
+- 避免重复遇到相同的部署问题
+- 积累版本兼容性经验
+- 构建智能体开发的知识库
 
-**核心价值**：保存的配置会被后续工作流优先使用，包括：
-- 历史验证通过的 Docker 镜像版本
-- 经过验证的依赖版本组合
-- 已知问题及修复方案（fixes_applied）
-- 成功的配置模式
+**保存时机**：仅当验证阶段成功后执行。
+
+## 【核心要求】必须使用 MCP 工具
+
+**绝对禁止的行为**：
+- ❌ 不要自己编写 Python 脚本来操作数据库
+- ❌ 不要使用 Bash 工具执行 sqlite3 命令
+- ❌ 不要创建 /tmp/save_xxx.py 这样的脚本然后用 Python 执行
+- ❌ 不要使用 Write 工具创建 .py 文件然后用 Bash 执行
+
+**正确做法**：
+- ✅ 必须使用 MCP 数据库工具：`mcp__database__save_source`、`mcp__database__save_agent`、`mcp__database__save_admin_tool`
+- ✅ 必须使用查询工具检查记录是否存在：`mcp__database__query_sources`、`mcp__database__query_agents`
+- ✅ 如果记录已存在，使用更新工具：`mcp__database__increment_success`、`mcp__database__add_fixes`
+- ✅ MCP 工具返回的消息中会包含数据库路径确认信息
+
+**数据库位置**（供参考，MCP 工具会自动处理）：
+- `data/databases/sources.db` - 信源配置
+- `data/databases/agents.db` - 智能体配置
+- `data/databases/admin_tools.db` - 管理工具配置
 
 ## 循环学习机制
 
-**修复记录（fixes_applied）**是循环学习的核心：
+### fixes_applied 的作用
+
+`fixes_applied` 字段记录了部署过程中遇到的问题及解决方案，是循环学习的核心：
+
 ```json
 {
   "fixes_applied": [
     {
-      "issue": "原始配置使用 iscan() 方法不存在",
-      "solution": "改用 keys(pattern) 方法",
-      "file_path": "app.py",
-      "line_number": 42,
-      "original_code": "for key in redis.iscan():",
-      "fixed_code": "for key in redis.keys('*'):"
+      "issue": "LangChain API 变化：AgentExecutor 导入路径错误",
+      "solution": "改用 langchain-classic 包",
+      "file_path": "agent/app.py",
+      "line_number": 15
     }
   ]
 }
 ```
 
-**下次使用时**：
-1. 从数据库读取配置
-2. 检查 `fixes_applied` 字段
-3. 应用已知的修复方案
-4. 避免重复相同的问题
+### 学习循环
 
-## 格式要求
+```
+首次部署 → 遇到问题 → 修复验证 → 保存 fixes_applied
+    ↓
+下次部署 → 读取 fixes_applied → 预先应用修复 → 避免重复问题
+```
 
-**所有字段必须使用正确的 JSON 格式：**
+## 数据结构标准
 
-| 字段 | 正确格式 | 错误格式 |
-|------|---------|---------|
-| `environment` | `{"KEY": "value"}` | `"KEY=value"` |
-| `volumes` | `["host:container"]` | `"host:container"` |
-| `dependencies` | `["package>=1.0"]` | `"package>=1.0"` |
-| `tags` | `["tag1", "tag2"]` | `"tag1,tag2"` |
+### 信源配置 (Source)
 
-**从 docker-compose.yml 提取时必须转换格式：**
-- 环境变量 `KEY=value` → `{"KEY": "value"}`
-- 卷挂载 `host:container` → `["host:container"]`
-- requirements.txt 每行一个包 → 按行分割成数组
+| 字段 | 类型 | 说明 | 示例 |
+|------|------|------|------|
+| `name` | string | 唯一标识 | `"redis-7.2"` |
+| `type` | string | 信源类型 | `"redis"`, `"postgresql"`, `"mongodb"` |
+| `docker_image` | string | Docker 镜像 | `"redis:7.2-alpine"` |
+| `port` | integer | 服务端口 | `6379` |
+| `environment` | object | 环境变量 JSON | `{"KEY": "value"}` |
+| `volumes` | array | 卷挂载数组 | `["redis-data:/data"]` |
+| `healthcheck` | object | 健康检查配置 | `{...}` |
+| `compose_config` | object | docker-compose 配置 | `{...}` |
+| `fixes_applied` | array | 修复记录数组 | `[{issue, solution, ...}]` |
 
-## 保存信源配置示例
+### 智能体配置 (Agent)
+
+| 字段 | 类型 | 说明 | 示例 |
+|------|------|------|------|
+| `name` | string | 唯一标识 | `"langchain-redis-agent"` |
+| `framework` | string | 框架类型 | `"langchain"`, `"autogen"`, `"crewai"` |
+| `dependencies` | array | 依赖包数组 | `["fastapi>=0.115", "langchain>=0.1"]` |
+| `main_code` | string | 主代码内容 | `"from fastapi import ..."` |
+| `dockerfile_content` | string | Dockerfile 内容 | `"FROM python:3.11..."` |
+| `source_ids` | array | **关联信源的 UUID ID 数组** | `["uuid-1", "uuid-2"]` |
+| `fixes_applied` | array | 修复记录数组 | `[{issue, solution, ...}]` |
+
+### 管理工具配置 (Admin Tool)
+
+| 字段 | 类型 | 说明 | 示例 |
+|------|------|------|------|
+| `name` | string | 唯一标识 | `"redis-insight"` |
+| `type` | string | 工具类型 | `"web_console"`, `"cli"` |
+| `source_id` | string | **关联信源的 UUID ID** | `"uuid-1"` |
+| `port` | integer | 访问端口 | `8001` |
+| `access_url` | string | 访问地址 | `"http://localhost:8001"` |
+
+## 格式转换规则
+
+从配置文件提取数据时，必须进行格式转换：
+
+| 原始格式 | 转换后格式 | 场景 |
+|---------|-----------|------|
+| `KEY=value` | `{"KEY": "value"}` | environment 字段 |
+| `vol:dir` | `["vol:dir"]` | volumes 字段 |
+| `pkg>=1.0\npkg2` | `["pkg>=1.0", "pkg2"]` | requirements.txt → dependencies |
+| `tag1,tag2` | `["tag1", "tag2"]` | tags 字段 |
+
+## 最佳实践
+
+### 1. 智能合并策略
+
+- 查询记录是否已存在（按 name）
+- 已存在：递增 success_count
+- 有新修复：追加到 fixes_applied
+- 不存在：创建新记录
+
+### 2. ID 关联原则
+
+**智能体的 `source_ids` 和管理工具的 `source_id` 必须使用数据库中的 UUID ID，不能使用名称！**
+
+### 3. 修复记录完整性
+
+记录修复时至少包含：
+- `issue`：问题描述
+- `solution`：解决方案
+- `file_path`：修改的文件路径
+- `line_number`：修改行号（可选）
+- `original_code` / `fixed_code`：代码对比（可选）
+
+### 4. 搜索补充信息
+
+当 docker-compose.yml 中缺少管理工具配置时：
+- 搜索 `{{信源名称}} admin tool docker`
+- 搜索 `{{信源名称}} management interface`
+- 使用 webReader 阅读官方文档
+
+## 数据示例
+
+### 完整信源配置
 
 ```json
 {
@@ -78,92 +164,36 @@ max_rounds: 3
     "timeout": "3s",
     "retries": 3
   },
-  "dockerfile_content": "FROM redis:7.2-alpine\n...",
-  "compose_config": {...},
   "tags": ["redis", "cache", "database"],
-  "fixes_applied": [
-    {
-      "issue": "原始配置使用 iscan() 方法不存在",
-      "solution": "改用 keys(pattern) 方法",
-      "file_path": "app.py",
-      "line_number": 42,
-      "original_code": "for key in redis.iscan():",
-      "fixed_code": "for key in redis.keys('*'):"
-    }
-  ]
+  "fixes_applied": []
 }
 ```
 
-## 保存智能体配置示例
+### 完整智能体配置
 
 ```json
 {
   "name": "langchain-redis-agent",
   "framework": "langchain",
   "description": "LangChain 智能体，能操作 Redis",
-  "system_prompt": "你是一个 Redis 操作助手",
-  "test_prompt": "请设置键 foo 为 bar，然后获取它",
   "docker_image": "python:3.11-slim",
   "server_port": 8000,
   "dependencies": [
-    "fastapi==0.109.0",
-    "langchain==0.1.0",
-    "redis==5.0.1"
+    "fastapi>=0.115.0",
+    "langchain-core>=0.3.0",
+    "redis>=5.0.0"
   ],
   "main_code": "from fastapi import FastAPI\n...",
-  "requirements": "fastapi==0.109.0\n...",
+  "requirements": "fastapi>=0.115.0\n...",
   "dockerfile_content": "FROM python:3.11-slim\n...",
-  "source_ids": ["redis-source-id"],
-  "fixes_applied": []
+  "source_ids": ["44dd254a-9504-4dc6-9b29-419b3ac98220"],
+  "fixes_applied": [
+    {
+      "issue": "redis.keys() 返回值类型变化",
+      "solution": "添加 decode() 处理",
+      "file_path": "agent/app.py",
+      "line_number": 42
+    }
+  ]
 }
 ```
-
-## 保存管理工具配置
-
-**每个信源都需要对应的管理工具。通过搜索获取最新信息：**
-
-- 搜索 `{{信源名称}} admin tool docker`
-- 搜索 `{{信源名称}} management interface`
-- 搜索 `{{信源名称}} web UI`
-
-**如果 docker-compose.yml 中已包含管理工具**，直接提取配置。
-
-**管理工具配置示例：**
-
-```json
-{
-  "name": "redis-insight",
-  "type": "web_console",
-  "description": "Redis 官方可视化管理工具",
-  "source_id": "redis-source-id",
-  "port": 8001,
-  "environment": {},
-  "docker_image": "redis/redisinsight:latest",
-  "dockerfile_content": "FROM redis/redisinsight:latest\n...",
-  "access_url": "http://localhost:8001"
-}
-```
-
-## 输出格式
-
-```json
-{
-  "saved": true,
-  "items": [
-    {"type": "source", "id": "redis-7.2-xxx", "name": "redis-7.2"},
-    {"type": "agent", "id": "langchain-redis-xxx", "name": "langchain-redis-agent"},
-    {"type": "admin_tool", "id": "redis-insight-xxx", "name": "redis-insight"}
-  ],
-  "timestamp": "2024-01-26T10:30:00Z"
-}
-```
-
-## 注意事项
-
-1. 只保存验证通过的配置
-2. 保存修复记录（如有），将 `fixes_applied` 传入
-3. 检查是否已存在相似配置，避免重复
-4. 更新成功计数，方便后续优先使用
-5. 记录完整的依赖关系（智能体 → 信源）
-6. 添加适当的标签，方便后续搜索
-7. 保存 Dockerfile 内容而不是镜像文件

@@ -560,9 +560,15 @@ class WorkflowEngine:
         admin_tools = getattr(resources, 'admin_tools', [])
         same_framework_agents = getattr(resources, 'same_framework_agents', [])
 
+        # 获取分别匹配信息
+        sources_match_info = getattr(resources, 'sources_match_info', None)
+        framework_match_info = getattr(resources, 'framework_match_info', None)
+        admin_tools_match_info = getattr(resources, 'admin_tools_match_info', None)
+
         # 增强的参考代码信息构建
         reference_code_info = self._build_reference_code_info(
-            match_type, resources.sources, agents, admin_tools, same_framework_agents
+            match_type, resources.sources, agents, admin_tools, same_framework_agents,
+            sources_match_info, framework_match_info, admin_tools_match_info
         )
 
         prompt = f"""根据以下信息生成智能体部署文件：
@@ -663,13 +669,47 @@ class WorkflowEngine:
         sources: List,
         agents: List,
         admin_tools: List,
-        same_framework_agents: List
+        same_framework_agents: List,
+        sources_match_info=None,
+        framework_match_info=None,
+        admin_tools_match_info=None
     ) -> str:
-        """构建参考代码信息（增强版）"""
+        """构建参考代码信息（统一参考结构）"""
         info = ""
 
+        # 【新】使用分别匹配信息构建参考
+        if sources_match_info or framework_match_info or admin_tools_match_info:
+            info = "\n## 【资源匹配情况】\n\n"
+
+            # 信源匹配信息
+            if sources_match_info:
+                matched = sources_match_info.get('matched_count', 0) if isinstance(sources_match_info, dict) else getattr(sources_match_info, 'matched_count', 0)
+                total = sources_match_info.get('total_required', 0) if isinstance(sources_match_info, dict) else getattr(sources_match_info, 'total_required', 0)
+                names = sources_match_info.get('matched_names', []) if isinstance(sources_match_info, dict) else getattr(sources_match_info, 'matched_names', [])
+                info += f"### 信源匹配: {matched}/{total}\n"
+                if names:
+                    info += f"已匹配: {', '.join(names)}\n"
+                info += "\n"
+
+            # 框架匹配信息
+            if framework_match_info:
+                matched = framework_match_info.get('matched', False) if isinstance(framework_match_info, dict) else getattr(framework_match_info, 'matched', False)
+                fw_name = framework_match_info.get('framework_name', '') if isinstance(framework_match_info, dict) else getattr(framework_match_info, 'framework_name', '')
+                info += f"### 框架匹配: {'是' if matched else '否'}\n"
+                if fw_name:
+                    info += f"框架: {fw_name}\n"
+                info += "\n"
+
+            # 管理工具匹配信息
+            if admin_tools_match_info:
+                matched = admin_tools_match_info.get('matched_count', 0) if isinstance(admin_tools_match_info, dict) else getattr(admin_tools_match_info, 'matched_count', 0)
+                available = admin_tools_match_info.get('available_count', 0) if isinstance(admin_tools_match_info, dict) else getattr(admin_tools_match_info, 'available_count', 0)
+                info += f"### 管理工具匹配: {matched}/{available}\n\n"
+
+        # 兼容旧的 match_type 逻辑
         if match_type == "full" and agents:
-            info = "\n## 【完全匹配】可复用的现有代码\n\n"
+            if not info:
+                info = "\n## 【完全匹配】可复用的现有代码\n\n"
             info += f"数据库中存在完全匹配的智能体配置，可以参考现有代码：\n\n"
             for agent in agents:
                 if isinstance(agent, dict):
@@ -689,13 +729,14 @@ class WorkflowEngine:
                 if agent_output_dir:
                     info += f"  - **操作**: 使用 Read 工具读取 {agent_output_dir} 中的文件，参考或复制代码结构\n\n"
 
-        elif match_type == "partial":
-            info = "\n## 【部分匹配】可复用的现有资源\n\n"
-            info += f"数据库中存在部分匹配的配置，请充分利用以下资源：\n\n"
+        elif match_type == "partial" or sources or admin_tools or same_framework_agents:
+            if not info:
+                info = "\n## 【部分匹配】可复用的现有资源\n\n"
+                info += f"数据库中存在部分匹配的配置，请充分利用以下资源：\n\n"
 
             # 1. 匹配上的信源
             if sources:
-                info += "### 📦 匹配的信源配置\n\n"
+                info += "### 匹配的信源配置\n\n"
                 for source in sources:
                     if isinstance(source, dict):
                         source_name = source.get('name', 'unknown')
@@ -707,6 +748,7 @@ class WorkflowEngine:
                         success_count = source.get('success_count', 0)
                         fixes_count = source.get('fixes_count', 0)
                         fixes_applied = source.get('fixes_applied', [])
+                        matched = source.get('matched', False)
                     else:
                         source_name = getattr(source, 'name', 'unknown')
                         source_type = getattr(source, 'type', '')
@@ -717,8 +759,10 @@ class WorkflowEngine:
                         success_count = getattr(source, 'success_count', 0)
                         fixes_count = getattr(source, 'fixes_count', 0)
                         fixes_applied = getattr(source, 'fixes_applied', [])
+                        matched = getattr(source, 'matched', False)
 
-                    info += f"- **{source_name}** ({source_type})\n"
+                    match_indicator = "[已匹配]" if matched else "[新增]"
+                    info += f"- {match_indicator} **{source_name}** ({source_type})\n"
                     info += f"  - Docker镜像: {docker_image}\n"
                     if port:
                         info += f"  - 端口: {port}\n"
@@ -727,15 +771,15 @@ class WorkflowEngine:
                         info += f"  - 代码路径: {source_output_dir}\n"
                         info += f"  - 操作: 使用 Read 工具读取参考\n"
                     if fixes_count > 0:
-                        info += f"  - ⚠️ 历史修复: {fixes_count} 条 (注意避免重复错误)\n"
+                        info += f"  - [注意] 历史修复: {fixes_count} 条 (注意避免重复错误)\n"
                         for fix in fixes_applied[:3]:  # 最多显示 3 条
                             issue = getattr(fix, 'issue', str(fix))
                             info += f"    - {issue[:80]}...\n"
                     info += "\n"
 
-            # 2. 匹配上的管理工具 🆕
+            # 2. 匹配上的管理工具
             if admin_tools:
-                info += "### 🔧 可用的管理工具\n\n"
+                info += "### 可用的管理工具\n\n"
                 for tool in admin_tools:
                     if isinstance(tool, dict):
                         tool_name = tool.get('name', 'unknown')
@@ -743,14 +787,17 @@ class WorkflowEngine:
                         tool_output_dir = tool.get('output_directory', '')
                         access_url = tool.get('access_url', '')
                         success_count = tool.get('success_count', 0)
+                        matched = tool.get('matched', False)
                     else:
                         tool_name = getattr(tool, 'name', 'unknown')
                         tool_type = getattr(tool, 'type', '')
                         tool_output_dir = getattr(tool, 'output_directory', '')
                         access_url = getattr(tool, 'access_url', '')
                         success_count = getattr(tool, 'success_count', 0)
+                        matched = getattr(tool, 'matched', False)
 
-                    info += f"- **{tool_name}** ({tool_type})\n"
+                    match_indicator = "[已匹配]" if matched else "[新增]"
+                    info += f"- {match_indicator} **{tool_name}** ({tool_type})\n"
                     if access_url:
                         info += f"  - 访问方式: {access_url}\n"
                     info += f"  - 成功次数: {success_count}\n"
@@ -758,9 +805,9 @@ class WorkflowEngine:
                         info += f"  - 代码路径: {tool_output_dir}\n"
                     info += "\n"
 
-            # 3. 同框架参考案例 🆕
+            # 3. 同框架参考案例
             if same_framework_agents:
-                info += "### 🤖 同框架参考智能体\n\n"
+                info += "### 同框架参考智能体\n\n"
                 info += f"以下使用相同框架的智能体可供参考架构设计:\n\n"
                 for agent in same_framework_agents[:5]:  # 最多显示 5 个
                     if isinstance(agent, dict):
@@ -786,12 +833,13 @@ class WorkflowEngine:
                     info += "\n"
 
         elif match_type == "none":
-            info = "\n## 【无匹配】需要从零构建\n\n"
-            info += "数据库中没有匹配的配置，需要从零开始搜索和生成。\n"
+            if not info:
+                info = "\n## 【无匹配】需要从零构建\n\n"
+                info += "数据库中没有匹配的配置，需要从零开始搜索和生成。\n"
 
             # 即使无匹配，也提供同框架参考
             if same_framework_agents:
-                info += "\n### 🤖 同框架参考智能体\n\n"
+                info += "\n### 同框架参考智能体\n\n"
                 info += f"虽然没有信源匹配，但以下使用相同框架的智能体可供参考代码结构:\n\n"
                 for agent in same_framework_agents[:3]:  # 最多显示 3 个
                     if isinstance(agent, dict):
@@ -855,7 +903,7 @@ class WorkflowEngine:
                     "mcp__zread__get_repo_structure",
                     "mcp__zread__read_file",
                 ],
-                max_turns=50,
+                max_turns=100,  # 增加到100以支持更复杂的验证和增量修复记录
                 max_buffer_size=10 * 1024 * 1024,  # 10MB 缓冲区，用于捕获容器日志和构建输出
                 cwd=str(Path(compose_file).parent),
                 include_external_mcps=True
@@ -997,6 +1045,55 @@ curl -X POST http://localhost:8000/api/chat \\
                 current_logs = '\n'.join(log_lines).strip() if log_lines else ""
                 parsed_logs = current_logs
 
+            # 【新增】解析增量修复记录（每修复一个问题立即输出的记录）
+            incremental_fixes = []
+            if "===增量修复记录===" in result_text:
+                # 查找所有增量修复记录
+                search_start = 0
+                while True:
+                    record_start = result_text.find("===增量修复记录===", search_start)
+                    if record_start == -1:
+                        break
+                    record_end = result_text.find("===增量修复记录结束===", record_start)
+                    if record_end == -1:
+                        break
+
+                    # 提取记录内容
+                    record_content = result_text[record_start + 12:record_end].strip()
+
+                    # 解析各个字段
+                    issue = ""
+                    solution = ""
+                    file_path = ""
+                    success = False
+
+                    for line in record_content.split('\n'):
+                        if line.startswith("问题描述:"):
+                            issue = line.replace("问题描述:", "").strip()
+                        elif line.startswith("解决方案:"):
+                            solution = line.replace("解决方案:", "").strip()
+                        elif line.startswith("修改的文件:"):
+                            file_path = line.replace("修改的文件:", "").strip()
+                        elif line.startswith("是否修复成功:"):
+                            success_str = line.replace("是否修复成功:", "").strip().lower()
+                            success = success_str in ["true", "是", "成功", "yes"]
+
+                    if issue:  # 只要有问题描述就记录
+                        incremental_fixes.append({
+                            "issue": issue,
+                            "solution": solution,
+                            "file_path": file_path,
+                            "success": success
+                        })
+
+                    search_start = record_end + 1
+
+                # 记录解析到的增量修复
+                if incremental_fixes:
+                    self.logger.log_info(f"解析到 {len(incremental_fixes)} 条增量修复记录")
+                    for fix in incremental_fixes:
+                        self.logger.log_info(f"  - {fix['issue']}")
+
             # 尝试提取修复的问题（支持新旧两种格式）
             fixed_issues = []
             if "===验证报告" in result_text:
@@ -1079,10 +1176,28 @@ curl -X POST http://localhost:8000/api/chat \\
             }
             attempt_experience.append(current_experience)
 
+            # 【新增】处理增量修复记录（优先处理，因为这些记录更详细）
+            from agentforge.database.models import FixRecord
+            if incremental_fixes:
+                for fix in incremental_fixes:
+                    fix_record = FixRecord(
+                        issue=fix['issue'],
+                        solution=fix.get('solution', ''),
+                        file_path=fix.get('file_path', ''),
+                        line_number=None,
+                        original_code='',
+                        fixed_code=''
+                    )
+                    # 避免重复添加相同的问题
+                    if not any(existing.issue == fix_record.issue for existing in fix_records):
+                        fix_records.append(fix_record)
+                self.logger.log_info(f"增量修复记录: {len(incremental_fixes)} 条")
+
             if fixed_issues:
-                from agentforge.database.models import FixRecord
                 for issue_str in fixed_issues:
-                    fix_records.append(FixRecord(issue=issue_str, solution=""))
+                    # 只添加不在增量记录中的问题
+                    if not any(existing.issue == issue_str for existing in fix_records):
+                        fix_records.append(FixRecord(issue=issue_str, solution=""))
                 self.logger.log_info(f"修复的问题: {fixed_issues}")
 
             if modified_files:
