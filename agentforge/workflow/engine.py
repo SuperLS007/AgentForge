@@ -436,7 +436,7 @@ class WorkflowEngine:
             for agent in same_framework:
                 agent_dict = {
                     "name": agent.name,
-                    "framework": agent.framework.value,
+                    "framework": agent.framework,
                     "sources": [],  # TODO: 可以从 source_db 获取名称
                     "output_directory": agent.output_directory_path,
                     "success_count": agent.success_count
@@ -487,23 +487,30 @@ class WorkflowEngine:
             source_output_dir = agent.get('output_directory', '') if isinstance(agent, dict) else getattr(agent, 'output_directory', '')
 
             # 进一步验证：检查历史智能体的信源是否与用户需求完全一致
-            # 获取用户需求的信源列表（来自意图分析阶段）
-            intent_analysis = self.workflow_context.intent_analysis
-            if isinstance(intent_analysis, str):
-                import json
-                intent_analysis = json.loads(intent_analysis)
-            required_sources = intent_analysis.get('required_sources', [])
+            # 通过检查智能体的 source_ids 来判断是否真正完全匹配
 
-            # 获取匹配到的信源名称列表
-            matched_source_names = []
+            # 获取匹配到的信源 ID 列表
+            matched_source_ids = []
             for s in resources.sources:
-                name = s.get('name', '') if isinstance(s, dict) else getattr(s, 'name', '')
-                if name:
-                    matched_source_names.append(name.lower())
+                sid = s.get('id', '') if isinstance(s, dict) else getattr(s, 'id', '')
+                if sid:
+                    matched_source_ids.append(sid)
 
-            # 判断是否真正完全匹配：信源类型完全一致
-            required_sources_lower = [s.lower() for s in required_sources]
-            sources_fully_match = set(matched_source_names) == set(required_sources_lower) and len(matched_source_names) == len(required_sources_lower)
+            # 获取智能体的 source_ids（关联的信源）
+            agent_source_ids = agent.get('source_ids', []) if isinstance(agent, dict) else getattr(agent, 'source_ids', [])
+
+            # 判断是否真正完全匹配
+            # 首先检查：如果任一数组为空，说明数据不完整，不直接复制
+            if not matched_source_ids or not agent_source_ids:
+                sources_fully_match = False
+                self.logger.log_info(f"数据不完整（matched_source_ids={matched_source_ids}, agent_source_ids={agent_source_ids}），走生成流程")
+            else:
+                # 正常的判断逻辑：智能体的 source_ids 必须包含所有匹配到的信源 ID
+                agent_source_ids_set = set(agent_source_ids) if agent_source_ids else set()
+                matched_source_ids_set = set(matched_source_ids)
+                sources_fully_match = matched_source_ids_set.issubset(agent_source_ids_set) and len(matched_source_ids) == len(agent_source_ids)
+
+            self.logger.log_info(f"完全匹配检查: 智能体关联的信源ID={agent_source_ids}, 匹配到的信源ID={matched_source_ids}, 结果={sources_fully_match}")
 
             if sources_fully_match and source_output_dir:
                 source_path = Path(source_output_dir)

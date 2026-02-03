@@ -20,8 +20,8 @@ from claude_agent_sdk import tool, create_sdk_mcp_server
 
 from agentforge.database.database import DatabaseFactory, get_db_connection
 from agentforge.database.models import (
-    Source, SourceType, AdminTool, AdminToolType,
-    Agent, AgentFramework, AgentStatus,
+    Source, AdminTool,
+    Agent,
     SourceConfig, DockerConfig, AgentConfig, CodeTemplate,
     FixRecord
 )
@@ -156,7 +156,7 @@ async def database_save_source(args: Dict[str, Any]) -> Dict[str, Any]:
         source = Source(
             id=source_id,
             name=args["name"],
-            type=SourceType(args["type"]),
+            type=args["type"],  # 直接使用字符串，不再验证枚举
             description=args["description"],
             config=config,
             docker_config=docker_config,
@@ -223,7 +223,7 @@ async def database_query_sources(args: Dict[str, Any]) -> Dict[str, Any]:
             result.append({
                 "id": source.id,
                 "name": source.name,
-                "type": source.type.value,
+                "type": source.type,
                 "description": source.description,
                 "docker_image": source.config.docker_image,
                 "version": source.config.version,
@@ -377,7 +377,7 @@ async def database_save_agent(args: Dict[str, Any]) -> Dict[str, Any]:
         agent = Agent(
             id=agent_id,
             name=args["name"],
-            framework=AgentFramework(args["framework"]),
+            framework=args["framework"],  # 直接使用字符串，不再验证枚举
             description=args["description"],
             system_prompt=args.get("system_prompt", ""),
             test_prompt=args.get("test_prompt", ""),
@@ -386,7 +386,7 @@ async def database_save_agent(args: Dict[str, Any]) -> Dict[str, Any]:
             code_template=code_template,
             source_ids=source_ids if isinstance(source_ids, list) else [],
             fixes_applied=fixes_applied,
-            status=AgentStatus.ACTIVE,
+            status="active",  # 直接使用字符串
             success_count=(existing.success_count + 1) if existing else 1,
             output_directory_path=args.get("output_directory_path")
         )
@@ -447,13 +447,13 @@ async def database_query_agents(args: Dict[str, Any]) -> Dict[str, Any]:
             result.append({
                 "id": agent.id,
                 "name": agent.name,
-                "framework": agent.framework.value,
+                "framework": agent.framework,
                 "description": agent.description,
                 "docker_image": agent.config.docker_image,
                 "server_port": agent.config.server_port,
                 "success_count": agent.success_count,
                 "fixes_count": len(agent.fixes_applied),
-                "status": agent.status.value,
+                "status": agent.status,
                 "output_directory": agent.output_directory_path,  # 新增
                 "source_ids": agent.source_ids  # 新增：关联的信源
             })
@@ -527,7 +527,7 @@ async def database_save_admin_tool(args: Dict[str, Any]) -> Dict[str, Any]:
         admin_tool = AdminTool(
             id=tool_id,
             name=args["name"],
-            type=AdminToolType(args["type"]),
+            type=args["type"],  # 直接使用字符串，不再验证枚举
             description=args["description"],
             source_id=args.get("source_id"),
             config=config,
@@ -578,7 +578,7 @@ async def database_list_all(args: Dict[str, Any]) -> Dict[str, Any]:
             db = DatabaseFactory.get_source_database()
             sources = db.list_all()
             result["sources"] = [
-                {"name": s.name, "type": s.type.value, "success_count": s.success_count, "fixes_count": len(s.fixes_applied)}
+                {"name": s.name, "type": s.type, "success_count": s.success_count, "fixes_count": len(s.fixes_applied)}
                 for s in sources
             ]
 
@@ -586,7 +586,7 @@ async def database_list_all(args: Dict[str, Any]) -> Dict[str, Any]:
             db = DatabaseFactory.get_agent_database()
             agents = db.list_all()
             result["agents"] = [
-                {"name": a.name, "framework": a.framework.value, "success_count": a.success_count, "fixes_count": len(a.fixes_applied)}
+                {"name": a.name, "framework": a.framework, "success_count": a.success_count, "fixes_count": len(a.fixes_applied)}
                 for a in agents
             ]
 
@@ -594,7 +594,7 @@ async def database_list_all(args: Dict[str, Any]) -> Dict[str, Any]:
             db = DatabaseFactory.get_admin_tool_database()
             tools = db.list_all()
             result["admin_tools"] = [
-                {"name": t.name, "type": t.type.value, "success_count": t.success_count}
+                {"name": t.name, "type": t.type, "success_count": t.success_count}
                 for t in tools
             ]
 

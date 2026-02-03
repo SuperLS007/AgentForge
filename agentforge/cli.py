@@ -315,7 +315,7 @@ def list_sources_menu(source_db):
             table.add_row(
                 str(i),
                 s.name,
-                s.type.value,
+                s.type,
                 s.config.docker_image[:25] + "..." if len(s.config.docker_image) > 25 else s.config.docker_image,
                 str(s.config.port),
                 str(s.success_count),
@@ -368,7 +368,7 @@ def show_source_detail(source):
 
     info_table.add_row("ID", source.id[:8] + "...")
     info_table.add_row("名称", source.name)
-    info_table.add_row("类型", source.type.value)
+    info_table.add_row("类型", source.type)
     info_table.add_row("描述", source.description or "-")
     info_table.add_row("Docker 镜像", source.config.docker_image)
     info_table.add_row("版本", source.config.version)
@@ -476,8 +476,8 @@ def list_agents_menu(agent_db):
             table.add_row(
                 str(i),
                 a.name,
-                a.framework.value,
-                a.status.value,
+                a.framework,
+                a.status,
                 str(a.config.server_port),
                 str(a.success_count),
                 str(fix_count),
@@ -529,8 +529,8 @@ def show_agent_detail(agent):
 
     info_table.add_row("ID", agent.id[:8] + "...")
     info_table.add_row("名称", agent.name)
-    info_table.add_row("框架", agent.framework.value)
-    info_table.add_row("状态", agent.status.value)
+    info_table.add_row("框架", agent.framework)
+    info_table.add_row("状态", agent.status)
     info_table.add_row("描述", agent.description or "-")
     info_table.add_row("Docker 镜像", agent.config.docker_image)
     info_table.add_row("服务端口", str(agent.config.server_port))
@@ -567,7 +567,7 @@ def show_agent_detail(agent):
             sources = source_db.list_all()
             for s in sources:
                 if s.id == source_id or s.id.startswith(source_id[:8]):
-                    console.print(f"  - [yellow]{s.name}[/yellow] ({s.type.value})")
+                    console.print(f"  - [yellow]{s.name}[/yellow] ({s.type})")
                     break
         console.print()
 
@@ -632,7 +632,7 @@ def list_admin_tools_menu(admin_tool_db):
             table.add_row(
                 str(i),
                 t.name,
-                t.type.value,
+                t.type,
                 access_url[:40] if access_url != "-" else "-",
                 str(t.success_count)
             )
@@ -677,7 +677,7 @@ def show_admin_tool_detail(tool):
 
     info_table.add_row("ID", tool.id[:8] + "...")
     info_table.add_row("名称", tool.name)
-    info_table.add_row("类型", tool.type.value)
+    info_table.add_row("类型", tool.type)
     info_table.add_row("描述", tool.description or "-")
     info_table.add_row("访问地址", tool.access_url or "-")
     info_table.add_row("成功次数", str(tool.success_count))
@@ -746,7 +746,7 @@ def list_all_view_menu():
     # 信源
     if sources:
         for s in sources:
-            detail = f"[dim]{s.type.value} | {s.config.docker_image}[/dim]"
+            detail = f"[dim]{s.type} | {s.config.docker_image}[/dim]"
             code_status = "[green]✓[/green]" if s.output_directory_path else "[dim]-[/dim]"
             table.add_row("📦 信源", s.name, detail, str(s.success_count), code_status)
     else:
@@ -755,7 +755,7 @@ def list_all_view_menu():
     # 智能体
     if agents:
         for a in agents:
-            detail = f"[dim]{a.framework.value} | {a.status.value}[/dim]"
+            detail = f"[dim]{a.framework} | {a.status}[/dim]"
             code_status = "[green]✓[/green]" if a.output_directory_path else "[dim]-[/dim]"
             table.add_row("🤖 智能体", a.name, detail, str(a.success_count), code_status)
     else:
@@ -764,7 +764,7 @@ def list_all_view_menu():
     # 管理工具
     if admin_tools:
         for t in admin_tools:
-            detail = f"[dim]{t.type.value}[/dim]"
+            detail = f"[dim]{t.type}[/dim]"
             table.add_row("🔧 管理工具", t.name, detail, str(t.success_count), "[dim]-[/dim]")
     else:
         table.add_row("🔧 管理工具", "[dim](空)[/dim]", "", "", "")
@@ -1051,7 +1051,7 @@ def purge_sources_menu(source_db):
         table.add_column("成功次数", justify="right")
 
         for i, s in enumerate(sources, 1):
-            table.add_row(str(i), s.name, s.type.value, s.config.docker_image, str(s.success_count))
+            table.add_row(str(i), s.name, s.type, s.config.docker_image, str(s.success_count))
 
         console.print(table)
         console.print()
@@ -1114,7 +1114,7 @@ def purge_agents_menu(agent_db):
         table.add_column("成功次数", justify="right")
 
         for i, a in enumerate(agents, 1):
-            table.add_row(str(i), a.name, a.framework.value, a.status.value, str(a.success_count))
+            table.add_row(str(i), a.name, a.framework, a.status, str(a.success_count))
 
         console.print(table)
         console.print()
@@ -1178,7 +1178,7 @@ def purge_admin_tools_menu(admin_tool_db):
 
         for i, t in enumerate(tools, 1):
             access_url = t.access_url or "-"
-            table.add_row(str(i), t.name, t.type.value, access_url, str(t.success_count))
+            table.add_row(str(i), t.name, t.type, access_url, str(t.success_count))
 
         console.print(table)
         console.print()

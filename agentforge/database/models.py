@@ -5,53 +5,36 @@ AgentForge 数据模型
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from enum import Enum
 from typing import Optional, Dict, Any, List
 from pathlib import Path
 
 
 # ================================
-# 枚举类型
+# 类型常量（保留用于参考，但不再强制验证）
 # ================================
 
-class SourceType(str, Enum):
-    """信源类型枚举"""
-    POSTGRESQL = "postgresql"
-    MYSQL = "mysql"
-    MONGODB = "mongodb"
-    REDIS = "redis"
-    QDRANT = "qdrant"
-    CHROMA = "chroma"
-    KAFKA = "kafka"
-    RABBITMQ = "rabbitmq"
-    MEMCACHED = "memcached"
-    REST_API = "rest_api"
-    GRAPHQL_API = "graphql_api"
-    FILE_SYSTEM = "file_system"
-    CUSTOM = "custom"
+# 常见信源类型（仅供参考，智能体可自由填写）
+SOURCE_TYPES = [
+    "postgresql", "mysql", "mongodb", "redis", "qdrant", "chroma",
+    "kafka", "rabbitmq", "memcached", "rest_api", "graphql_api",
+    "file_system", "elasticsearch", "influxdb", "custom"
+]
 
+# 常见管理工具类型（仅供参考，智能体可自由填写）
+ADMIN_TOOL_TYPES = [
+    "web_console", "cli", "api", "desktop", "custom"
+]
 
-class AdminToolType(str, Enum):
-    """管理工具类型枚举"""
-    WEB_CONSOLE = "web_console"
-    CLI = "cli"
-    API = "api"
-    CUSTOM = "custom"
+# 常见智能体框架（仅供参考，智能体可自由填写）
+AGENT_FRAMEWORKS = [
+    "langchain", "openhands", "autogen", "crewai", "fastapi",
+    "flask", "custom", "auto", "none"
+]
 
-
-class AgentFramework(str, Enum):
-    """智能体框架枚举"""
-    LANGCHAIN = "langchain"
-    OPENHANDS = "openhands"
-    CUSTOM = "custom"
-
-
-class AgentStatus(str, Enum):
-    """智能体状态枚举"""
-    CREATING = "creating"
-    ACTIVE = "active"
-    INACTIVE = "inactive"
-    FAILED = "failed"
+# 智能体状态（仅供参考，智能体可自由填写）
+AGENT_STATUSES = [
+    "creating", "active", "inactive", "failed", "pending"
+]
 
 
 # ================================
@@ -128,7 +111,7 @@ class Source:
     """信源实体"""
     id: str
     name: str
-    type: SourceType
+    type: str  # 信源类型（智能体可自由填写，不再限制枚举）
     description: str
     config: SourceConfig
     docker_config: Optional[DockerConfig] = None
@@ -145,7 +128,7 @@ class AdminTool:
     """管理工具实体"""
     id: str
     name: str
-    type: AdminToolType
+    type: str  # 管理工具类型（智能体可自由填写，不再限制枚举）
     description: str
     source_id: Optional[str] = None
     config: Dict[str, Any] = field(default_factory=dict)
@@ -178,7 +161,7 @@ class Agent:
     """智能体实体"""
     id: str
     name: str
-    framework: AgentFramework
+    framework: str  # 框架类型（智能体可自由填写，不再限制枚举）
     description: str
     system_prompt: str
     test_prompt: str
@@ -187,7 +170,7 @@ class Agent:
     code_template: Optional[CodeTemplate] = None
     source_ids: List[str] = field(default_factory=list)
     fixes_applied: List[FixRecord] = field(default_factory=list)  # 验证阶段修复的问题
-    status: AgentStatus = AgentStatus.CREATING
+    status: str = "creating"  # 状态（智能体可自由填写，不再限制枚举）
     workflow_id: Optional[str] = None
     success_count: int = 0
     output_directory_path: Optional[str] = None  # 代码输出目录路径，用于复用时参考

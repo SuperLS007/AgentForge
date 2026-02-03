@@ -12,9 +12,9 @@ from typing import List, Optional, Dict, Any
 from contextlib import contextmanager
 
 from agentforge.database.models import (
-    Source, SourceType, AdminTool, Agent,
+    Source, AdminTool, Agent,
     DockerConfig, SourceConfig, AgentConfig, CodeTemplate,
-    AgentFramework, AgentStatus, AdminToolType, FixRecord
+    FixRecord
 )
 from agentforge import Config
 
@@ -144,7 +144,7 @@ class SourceDatabase(DatabaseManager):
             """, (
                 source.id,
                 source.name,
-                source.type.value,
+                source.type,  # 直接使用字符串，不再 .value
                 source.description,
                 self._serialize_dict(config_dict),
                 self._serialize_dict(docker_config_dict) if docker_config_dict else None,
@@ -299,7 +299,7 @@ class SourceDatabase(DatabaseManager):
         return Source(
             id=row["id"],
             name=row["name"],
-            type=SourceType(row["type"]),
+            type=row["type"],  # 直接使用字符串，不再验证枚举
             description=row["description"],
             config=config,
             docker_config=docker_config,
@@ -401,7 +401,7 @@ class AgentDatabase(DatabaseManager):
             """, (
                 agent.id,
                 agent.name,
-                agent.framework.value,
+                agent.framework,  # 直接使用字符串，不再 .value
                 agent.description,
                 agent.system_prompt,
                 agent.test_prompt,
@@ -410,7 +410,7 @@ class AgentDatabase(DatabaseManager):
                 self._serialize_dict(code_template_dict) if code_template_dict else None,
                 self._serialize_list(agent.source_ids),
                 fixes_json,
-                agent.status.value,
+                agent.status,  # 直接使用字符串，不再 .value
                 agent.workflow_id,
                 agent.success_count,
                 agent.created_at.isoformat(),
@@ -549,7 +549,7 @@ class AgentDatabase(DatabaseManager):
         return Agent(
             id=row["id"],
             name=row["name"],
-            framework=AgentFramework(row["framework"]),
+            framework=row["framework"],  # 直接使用字符串，不再验证枚举
             description=row["description"],
             system_prompt=row["system_prompt"],
             test_prompt=row["test_prompt"],
@@ -558,7 +558,7 @@ class AgentDatabase(DatabaseManager):
             code_template=code_template,
             source_ids=self._deserialize_list(row["source_ids_json"]),
             fixes_applied=fixes_applied,
-            status=AgentStatus(row["status"]),
+            status=row["status"],  # 直接使用字符串，不再验证枚举
             workflow_id=row["workflow_id"],
             success_count=row["success_count"],
             output_directory_path=output_dir,  # 使用从 code_template_json 提取的值
@@ -625,7 +625,7 @@ class AdminToolDatabase(DatabaseManager):
             """, (
                 admin_tool.id,
                 admin_tool.name,
-                admin_tool.type.value,
+                admin_tool.type,  # 直接使用字符串，不再 .value
                 admin_tool.description,
                 admin_tool.source_id,
                 self._serialize_dict(admin_tool.config),
@@ -739,7 +739,7 @@ class AdminToolDatabase(DatabaseManager):
         return AdminTool(
             id=row["id"],
             name=row["name"],
-            type=AdminToolType(row["type"]),
+            type=row["type"],  # 直接使用字符串，不再验证枚举
             description=row["description"],
             source_id=row["source_id"],
             config=self._deserialize_dict(row["config_json"]),

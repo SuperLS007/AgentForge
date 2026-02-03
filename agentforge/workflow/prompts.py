@@ -51,7 +51,7 @@ def get_resource_check_schema() -> dict:
                         "fixes_applied": {"type": "array", "items": {"type": "object"}, "description": "修复记录详情"},
                         "matched": {"type": "boolean", "description": "是否从数据库匹配到"}
                     },
-                    "required": ["type", "name"]
+                    "required": ["type", "name", "id"]
                 }
             },
             "agents": {
@@ -65,7 +65,8 @@ def get_resource_check_schema() -> dict:
                         "output_directory": {"type": "string", "description": "代码输出目录路径"},
                         "success_count": {"type": "number"},
                         "fixes_count": {"type": "number"},
-                        "matched": {"type": "boolean", "description": "是否从数据库匹配到"}
+                        "matched": {"type": "boolean", "description": "是否从数据库匹配到"},
+                        "source_ids": {"type": "array", "items": {"type": "string"}, "description": "智能体关联的信源 ID 列表，用于判断是否可以复用代码"}
                     }
                 }
             },
@@ -301,12 +302,14 @@ RESOURCE_CHECK_SYSTEM_PROMPT = """你是 AgentForge 的资源配置专家。
 
 sources 数组：
 - 每个信源配置
+- **必须包含 id 字段**（信源的唯一标识，用于判断完全匹配）
 - matched: 是否从数据库匹配到
 - 包含 output_directory（如果有历史代码）
 - 包含 fixes_count（修复记录数量）
 
 agents 数组：
 - 完全匹配或同框架的智能体配置
+- **必须包含 source_ids 字段**（智能体关联的信源 ID 列表，用于判断是否可以复用代码）
 - matched: 是否从数据库匹配到
 - 包含 output_directory（代码路径）
 
