@@ -480,16 +480,36 @@ class WorkflowEngine:
         output_dir.mkdir(parents=True, exist_ok=True)
 
         # 完全匹配时直接复制源码（拿来即用）
+        # 注意：只有当历史智能体的信源配置与用户需求的信源完全一致时，才直接复制代码
         match_type = getattr(resources, 'match_type', 'none')
         if match_type == "full" and resources.agents:
             agent = resources.agents[0]  # 完全匹配的第一个智能体
             source_output_dir = agent.get('output_directory', '') if isinstance(agent, dict) else getattr(agent, 'output_directory', '')
 
-            if source_output_dir:
+            # 进一步验证：检查历史智能体的信源是否与用户需求完全一致
+            # 获取用户需求的信源列表（来自意图分析阶段）
+            intent_analysis = self.workflow_context.intent_analysis
+            if isinstance(intent_analysis, str):
+                import json
+                intent_analysis = json.loads(intent_analysis)
+            required_sources = intent_analysis.get('required_sources', [])
+
+            # 获取匹配到的信源名称列表
+            matched_source_names = []
+            for s in resources.sources:
+                name = s.get('name', '') if isinstance(s, dict) else getattr(s, 'name', '')
+                if name:
+                    matched_source_names.append(name.lower())
+
+            # 判断是否真正完全匹配：信源类型完全一致
+            required_sources_lower = [s.lower() for s in required_sources]
+            sources_fully_match = set(matched_source_names) == set(required_sources_lower) and len(matched_source_names) == len(required_sources_lower)
+
+            if sources_fully_match and source_output_dir:
                 source_path = Path(source_output_dir)
                 # 检查源码路径是否存在
                 if source_path.exists() and (source_path / "docker-compose.yml").exists():
-                    self.logger.log_info(f"完全匹配，直接复制源码: {source_output_dir} -> {output_dir}")
+                    self.logger.log_info(f"信源完全匹配，直接复制源码: {source_output_dir} -> {output_dir}")
 
                     # 复制所有文件
                     import shutil
@@ -524,6 +544,12 @@ class WorkflowEngine:
                         self.logger.log_warning(f"源码复制失败: {e}，将走生成流程")
                 else:
                     self.logger.log_warning(f"源码路径不存在或无效: {source_output_dir}，将走生成流程")
+            else:
+                # 信源不完全匹配，走生成流程
+                self.logger.log_info(f"信源部分匹配（用户需求: {required_sources}, 匹配到: {matched_source_names}），将基于匹配到的信息生成代码")
+        else:
+            # 非 full 匹配，走生成流程
+            self.logger.log_info(f"匹配类型: {match_type}，将基于匹配到的信息生成代码")
 
         options = self._create_agent_options(
             stage=stage_name,

@@ -435,8 +435,8 @@ Docker 镜像：使用搜索到的最新稳定版本
 
 目标：生成一个可通过 HTTP 调用的智能体服务
 - 端点：POST /api/chat
-- 请求：{"payload": "用户输入"}
-- 响应：{"response": "...", "metadata": {}}
+- 请求：{{"payload": "用户输入"}}
+- 响应：{{"response": "...", "metadata": {{}}}}
 
 使用 OpenAI 兼容格式：
 - 环境变量：API_BASE、API_KEY、MODEL_NAME
@@ -504,7 +504,7 @@ VALIDATION_SYSTEM_PROMPT = f"""你是 AgentForge 的验证专家。
 ```bash
 curl -X POST http://localhost:8000/api/chat \
   -H "Content-Type: application/json" \
-  -d '{"payload": "测试消息"}'
+  -d '{{"payload": "测试消息"}}'
 ```
 
 ## 输出格式要求
